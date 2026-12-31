@@ -3,11 +3,17 @@
 pub mod processes;
 pub mod sockets;
 
+mod stub;
+pub use stub::UnsupportedService;
+
 #[cfg(target_os = "linux")]
 pub mod service_linux;
 
 #[cfg(target_os = "linux")]
 pub use service_linux::{Service, new};
+
+#[cfg(not(target_os = "linux"))]
+pub use stub::{UnsupportedService as Service, new};
 
 use std::fs::File;
 use std::io::{self, Read};

@@ -4,14 +4,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use nix::errno::Errno;
+use nix::sys::signal::{Signal as NixSignal, kill as nix_kill};
+use nix::unistd::Pid;
+
 use super::processes::{
-    UserCache, owner_pids, read_boot_time, read_owners, read_process, wrap_root_error,
+    MAX_STAT_BYTES, UserCache, owner_pids, parse_start_time, read_boot_time, read_owners,
+    read_process, wrap_root_error,
 };
 use super::read_capped;
 use super::sockets::{MAX_NET_TABLE_BYTES, parse_net_file};
 use crate::domain::limits::MAX_SOCKETS;
-use crate::domain::{Error, Process, Protocol, Snapshot, Socket};
-use crate::ports::{CancelToken, MonitorError};
+use crate::domain::{Error, Process, ProcessRef, Protocol, Signal, Snapshot, Socket};
+use crate::ports::{CancelToken, MonitorError, MonitorService};
 
 /// Montaje que se lee cuando `new` recibe una raíz vacía.
 pub(super) const DEFAULT_ROOT: &str = "/proc";
@@ -24,10 +29,13 @@ const NET_TABLES: [(&str, Protocol); 4] = [
     ("udp6", Protocol::Udp6),
 ];
 
+type KillEmitter = Box<dyn Fn(i32, NixSignal) -> Result<(), Errno> + Send + Sync>;
+
 /// Adaptador del puerto de monitor sobre un montaje de `/proc`.
 pub struct Service {
     root: PathBuf,
     users: UserCache,
+    kill: Option<KillEmitter>,
 }
 
 /// Valida la raíz y devuelve el adaptador; una raíz vacía significa `/proc`.
@@ -43,12 +51,17 @@ pub fn new(root: &str) -> Result<Service, MonitorError> {
     Ok(Service {
         root: PathBuf::from(dir),
         users: UserCache::new(),
+        kill: Some(Box::new(default_kill)),
     })
 }
 
-impl Service {
+fn default_kill(pid: i32, signal: NixSignal) -> Result<(), Errno> {
+    nix_kill(Pid::from_raw(pid), signal)
+}
+
+impl MonitorService for Service {
     /// Lee los sockets del montaje y los metadatos de los procesos que los poseen.
-    pub fn snapshot(&self, cancel: &CancelToken) -> Result<Snapshot, MonitorError> {
+    fn snapshot(&self, cancel: &CancelToken) -> Result<Snapshot, MonitorError> {
         cancel.check()?;
 
         let (mut sockets, mut truncated) = self.read_sockets(cancel)?;
@@ -77,6 +90,46 @@ impl Service {
         })
     }
 
+    fn kill(
+        &self,
+        cancel: &CancelToken,
+        target: ProcessRef,
+        signal: Signal,
+    ) -> Result<(), MonitorError> {
+        cancel.check()?;
+        if target.pid <= 0 {
+            return Err(MonitorError::Domain(Error::InvalidArgument));
+        }
+
+        let own = i32::try_from(std::process::id()).ok();
+        if target.pid == 1 || Some(target.pid) == own {
+            return Err(MonitorError::Domain(Error::ProcessProtected));
+        }
+
+        let signo = match signal {
+            Signal::Kill => NixSignal::SIGKILL,
+            Signal::Term => NixSignal::SIGTERM,
+        };
+
+        if target.start_ticks == 0 {
+            return Err(MonitorError::Domain(Error::ProcessChanged));
+        }
+
+        let ticks = self.start_ticks(target.pid)?;
+        if ticks != target.start_ticks {
+            return Err(MonitorError::Domain(Error::ProcessChanged));
+        }
+
+        let Some(emitter) = &self.kill else {
+            return Err(MonitorError::Domain(Error::Unavailable));
+        };
+
+        emitter(target.pid, signo).map_err(|error| signal_error(target.pid, error))?;
+        Ok(())
+    }
+}
+
+impl Service {
     /// Decodifica las cuatro tablas del kernel en orden, tolerando las ausentes.
     fn read_sockets(&self, cancel: &CancelToken) -> Result<(Vec<Socket>, bool), MonitorError> {
         let mut sockets = Vec::with_capacity(256);
@@ -135,10 +188,30 @@ impl Service {
 
         Ok(processes)
     }
+
+    fn start_ticks(&self, pid: i32) -> Result<u64, MonitorError> {
+        let path = self.root.join(pid.to_string()).join("stat");
+        let (data, _, result) = read_capped(&path, MAX_STAT_BYTES);
+        result.map_err(|error| wrap_root_error(&self.root, error))?;
+        parse_start_time(&data).ok_or(MonitorError::Domain(Error::ProcessChanged))
+    }
+}
+
+fn signal_error(pid: i32, error: Errno) -> MonitorError {
+    match error {
+        Errno::ESRCH => MonitorError::Domain(Error::NotFound),
+        Errno::EPERM | Errno::EACCES => MonitorError::Domain(Error::PermissionDenied),
+        _ => MonitorError::Signal {
+            pid,
+            errno: error as i32,
+            detail: error.to_string(),
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;
@@ -147,6 +220,7 @@ mod tests {
     };
     use crate::domain::Endpoint;
     use crate::domain::socket::SocketState;
+    use crate::ports::MonitorService;
 
     const BTIME_SECONDS: u64 = 1_700_000_000;
     const PID_OWNER: i32 = 4242;
@@ -447,5 +521,241 @@ mod tests {
             .snapshot(&cancel)
             .expect_err("snapshot con cancelación");
         assert_eq!(error, MonitorError::Cancelled);
+    }
+
+    #[test]
+    fn kill_rejects_invalid_arguments() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let service = new(dir.path().to_str().expect("ruta utf-8")).expect("new");
+        let cancel = CancelToken::new();
+
+        // El enum Rust Signal solo admite Kill/Term, así que la señal Go Signal(9) es inalcanzable.
+        for pid in [0, -1, -4242] {
+            let error = service
+                .kill(
+                    &cancel,
+                    ProcessRef {
+                        pid,
+                        start_ticks: 1,
+                    },
+                    Signal::Term,
+                )
+                .expect_err("pid inválido");
+            assert_eq!(
+                error,
+                MonitorError::Domain(Error::InvalidArgument),
+                "pid {pid}"
+            );
+        }
+    }
+
+    #[test]
+    fn kill_protects_critical_processes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let service = new(dir.path().to_str().expect("ruta utf-8")).expect("new");
+        let cancel = CancelToken::new();
+        let own = std::process::id() as i32;
+
+        for pid in [1, own] {
+            let error = service
+                .kill(
+                    &cancel,
+                    ProcessRef {
+                        pid,
+                        start_ticks: 1,
+                    },
+                    Signal::Kill,
+                )
+                .expect_err("proceso protegido");
+            assert_eq!(
+                error,
+                MonitorError::Domain(Error::ProcessProtected),
+                "pid {pid}"
+            );
+        }
+    }
+
+    #[test]
+    fn kill_rejects_canceled_context() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let service = new(dir.path().to_str().expect("ruta utf-8")).expect("new");
+        let cancel = CancelToken::new();
+        cancel.cancel();
+
+        let error = service
+            .kill(
+                &cancel,
+                ProcessRef {
+                    pid: 4_000_000,
+                    start_ticks: 1,
+                },
+                Signal::Term,
+            )
+            .expect_err("kill cancelado");
+        assert_eq!(error, MonitorError::Cancelled);
+    }
+
+    #[test]
+    fn kill_verifies_the_process_identity() {
+        let fixture = build_fixture();
+        let mut service = new(fixture.path().to_str().expect("ruta utf-8")).expect("new");
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        service.kill = Some(Box::new(move |pid, signal| {
+            recorded.lock().expect("calls").push((pid, signal));
+            Ok(())
+        }));
+
+        let owner = ProcessRef {
+            pid: PID_OWNER,
+            start_ticks: 500,
+        };
+        let cancel = CancelToken::new();
+
+        service
+            .kill(&cancel, owner, Signal::Kill)
+            .expect("kill verificado");
+        assert_eq!(
+            *calls.lock().expect("calls"),
+            vec![(PID_OWNER, NixSignal::SIGKILL)]
+        );
+
+        for start_ticks in [0, 499] {
+            let error = service
+                .kill(
+                    &cancel,
+                    ProcessRef {
+                        pid: PID_OWNER,
+                        start_ticks,
+                    },
+                    Signal::Kill,
+                )
+                .expect_err("identidad no verificada");
+            assert_eq!(error, MonitorError::Domain(Error::ProcessChanged));
+        }
+
+        let missing = service
+            .kill(
+                &cancel,
+                ProcessRef {
+                    pid: 999_999,
+                    start_ticks: 1,
+                },
+                Signal::Term,
+            )
+            .expect_err("pid inexistente");
+        assert_eq!(missing, MonitorError::Domain(Error::NotFound));
+        assert_eq!(calls.lock().expect("calls").len(), 1, "sin llamadas extra");
+
+        service.kill = Some(Box::new(|_, _| Err(Errno::EPERM)));
+        let denied = service
+            .kill(&cancel, owner, Signal::Kill)
+            .expect_err("EPERM");
+        assert_eq!(denied, MonitorError::Domain(Error::PermissionDenied));
+    }
+
+    #[test]
+    fn signal_error_translates() {
+        assert_eq!(
+            signal_error(4242, Errno::ESRCH),
+            MonitorError::Domain(Error::NotFound)
+        );
+        for error in [Errno::EPERM, Errno::EACCES] {
+            assert_eq!(
+                signal_error(4242, error),
+                MonitorError::Domain(Error::PermissionDenied)
+            );
+        }
+
+        let invalid = Errno::EINVAL;
+        let mapped = signal_error(4242, invalid);
+        assert_eq!(
+            mapped,
+            MonitorError::Signal {
+                pid: 4242,
+                errno: invalid as i32,
+                detail: invalid.to_string(),
+            }
+        );
+        assert!(mapped.to_string().starts_with("procfs: Kill: pid 4242:"));
+        assert_eq!(mapped.domain(), None);
+        assert_ne!(mapped, MonitorError::Domain(Error::NotFound));
+        assert_ne!(mapped, MonitorError::Domain(Error::PermissionDenied));
+    }
+
+    #[test]
+    fn kill_requires_a_configured_emitter() {
+        let fixture = build_fixture();
+        let mut service = new(fixture.path().to_str().expect("ruta utf-8")).expect("new");
+        service.kill = None;
+
+        let error = service
+            .kill(
+                &CancelToken::new(),
+                ProcessRef {
+                    pid: PID_OWNER,
+                    start_ticks: 500,
+                },
+                Signal::Kill,
+            )
+            .expect_err("sin emisor");
+        assert_eq!(error, MonitorError::Domain(Error::Unavailable));
+    }
+
+    #[test]
+    fn kill_maps_term_to_sigterm() {
+        let fixture = build_fixture();
+        let mut service = new(fixture.path().to_str().expect("ruta utf-8")).expect("new");
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        service.kill = Some(Box::new(move |pid, signal| {
+            recorded.lock().expect("calls").push((pid, signal));
+            Ok(())
+        }));
+
+        service
+            .kill(
+                &CancelToken::new(),
+                ProcessRef {
+                    pid: PID_OWNER,
+                    start_ticks: 500,
+                },
+                Signal::Term,
+            )
+            .expect("kill TERM");
+        assert_eq!(
+            *calls.lock().expect("calls"),
+            vec![(PID_OWNER, NixSignal::SIGTERM)]
+        );
+    }
+
+    #[test]
+    fn kill_rejects_malformed_start_time() {
+        let fixture = build_fixture();
+        let root = fixture.path();
+        write_fixture(root, &format!("{PID_OWNER}/stat"), "malformado");
+        let mut service = new(root.to_str().expect("ruta utf-8")).expect("new");
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        service.kill = Some(Box::new(move |pid, signal| {
+            recorded.lock().expect("calls").push((pid, signal));
+            Ok(())
+        }));
+
+        let error = service
+            .kill(
+                &CancelToken::new(),
+                ProcessRef {
+                    pid: PID_OWNER,
+                    start_ticks: 1,
+                },
+                Signal::Term,
+            )
+            .expect_err("stat malformado");
+        assert_eq!(error, MonitorError::Domain(Error::ProcessChanged));
+        assert!(calls.lock().expect("calls").is_empty());
     }
 }
