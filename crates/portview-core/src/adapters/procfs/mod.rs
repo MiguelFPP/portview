@@ -1,6 +1,13 @@
 //! Adaptador `procfs`: decodifica tablas `/proc/net` y procesos del host.
 
+pub mod processes;
 pub mod sockets;
+
+#[cfg(target_os = "linux")]
+pub mod service_linux;
+
+#[cfg(target_os = "linux")]
+pub use service_linux::{Service, new};
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -8,7 +15,6 @@ use std::path::Path;
 
 /// Lee como máximo `limit` bytes de `path` sin abrir el archivo si `limit == 0`.
 /// El booleano indica si el archivo era más largo que el límite.
-#[allow(dead_code)] // lo usará 0.1.3 al leer las tablas
 pub(crate) fn read_capped(path: &Path, limit: usize) -> (Vec<u8>, bool, io::Result<()>) {
     if limit == 0 {
         return (Vec::new(), false, Ok(()));
@@ -59,7 +65,6 @@ pub(crate) mod test_support {
         path
     }
 
-    #[allow(dead_code)] // lo usará 0.1.3 para enlaces simbólicos de fd
     pub(crate) fn link_fixture(root: &Path, rel: &str, target: &str) -> PathBuf {
         let path = root.join(rel);
         if let Some(parent) = path.parent() {
@@ -67,6 +72,27 @@ pub(crate) mod test_support {
         }
         std::os::unix::fs::symlink(target, &path).expect("crear enlace de fixture");
         path
+    }
+
+    pub(crate) fn status_file(
+        pid: i32,
+        name: &str,
+        ppid: i32,
+        uid: u32,
+        rss_kib: u64,
+        threads: u32,
+    ) -> String {
+        format!(
+            "Name:\t{name}\nState:\tS (sleeping)\nTgid:\t{pid}\nPid:\t{pid}\nPPid:\t{ppid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nVmRSS:\t   {rss_kib} kB\nThreads:\t{threads}\n"
+        )
+    }
+
+    pub(crate) fn stat_file(pid: i32, comm: &str, start_ticks: u64) -> String {
+        let fields = [
+            "S", "1", "4242", "4242", "0", "-1", "4194304", "0", "0", "0", "0", "0", "0", "0",
+            "20", "0", "1", "0", "0",
+        ];
+        format!("{pid} ({comm}) {} {start_ticks}\n", fields.join(" "))
     }
 }
 

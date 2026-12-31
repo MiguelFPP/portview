@@ -1,8 +1,5 @@
 //! Decodificación de las tablas `/proc/net/{tcp,tcp6,udp,udp6}`.
 
-// 0.1.3 conectará estas funciones con el servicio Linux.
-#![allow(dead_code)]
-
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::domain::{Endpoint, Protocol, Socket, SocketState};
