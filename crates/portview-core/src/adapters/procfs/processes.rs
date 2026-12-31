@@ -18,7 +18,7 @@ use crate::ports::{CancelToken, MonitorError};
 // Se consulta la cancelación cada tantas entradas del montaje.
 const CTX_CHECK_EVERY: usize = 64;
 const MAX_STATUS_BYTES: usize = 64 << 10;
-const MAX_STAT_BYTES: usize = 8 << 10;
+pub(super) const MAX_STAT_BYTES: usize = 8 << 10;
 const SOCKET_LINK_PREFIX: &str = "socket:[";
 const SOCKET_LINK_SUFFIX: &str = "]";
 // Campo 22 de /proc/<pid>/stat una vez descartados el pid y el nombre.
@@ -190,7 +190,7 @@ fn parse_cmdline(data: &[u8]) -> String {
 ///
 /// El nombre del proceso puede contener espacios y paréntesis, así que los
 /// campos restantes empiezan después del último `)`.
-fn parse_start_time(data: &[u8]) -> Option<u64> {
+pub(super) fn parse_start_time(data: &[u8]) -> Option<u64> {
     let end = data.iter().rposition(|&byte| byte == b')')?;
     let tail = String::from_utf8_lossy(&data[end + 1..]);
     let field = tail.split_whitespace().nth(STAT_START_INDEX)?;

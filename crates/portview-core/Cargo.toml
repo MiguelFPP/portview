@@ -13,7 +13,7 @@ thiserror = "2.0.28"
 unicode-general-category = "1.1.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.32.0", features = ["user"] }
+nix = { version = "0.32.0", features = ["user", "signal", "process"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
