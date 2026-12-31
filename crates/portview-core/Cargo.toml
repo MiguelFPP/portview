@@ -11,3 +11,6 @@ publish = false
 [dependencies]
 thiserror = "2.0.28"
 unicode-general-category = "1.1.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"
