@@ -1,0 +1,330 @@
+# Contrato de paridad — `portview`
+
+Fecha: 2026-12-31 · Versión inicial (subfase 0.1.0) · Rama: `feature/port-rust-iced`
+
+`portview` es el port en Rust + Iced 0.14 de `tui-port` v0.2.0. El estado final
+es un binario independiente `portview` sin FFI ni bindings permanentes; las
+únicas reglas de paridad son las de este contrato. `tui-port` es la referencia
+funcional y no se modifica desde este repositorio.
+
+Regla de triage: si la implementación Rust y `tui-port` difieren, (1) gana el
+comportamiento de `tui-port` y se corrige el port; (2) si el comportamiento de
+`tui-port` era un bug, el contrato se cambia con fecha y decisión del dueño; (3)
+si la diferencia está fuera de alcance, se documenta como normalización en
+§3. El agente que ejecuta el port no elige (2) ni (3) en silencio.
+
+## 1. Baseline de `tui-port` v0.2.0
+
+Identidad verificada en `/home/oda/Chamba/personal/proyectos/tui-port`:
+
+| Dato | Valor |
+| :--- | :--- |
+| Commit / tag | `497d67d` (`Merge pull request #3 from MiguelFPP/release/v0.2.0`), tag `v0.2.0` |
+| Módulo Go | `github.com/MiguelFPP/tui-port`, Go `1.27.4` (`go.mod`) |
+| UI | Bubble Tea `v2.1.2`, Lip Gloss `v2.1.1`, Bubbles `v2.2.1` |
+| Líneas Go | 47 archivos `.go`; 12 368 líneas en `internal/` + `cmd/` (fuentes y tests) |
+| Portview | rama `feature/port-rust-iced`, commit `a13ac50`; paquete `portview 0.1.0`, edición 2024 |
+
+### 1.1 Evidencia del grafo `codebase-memory`
+
+Proyecto `tui-port`, root `/home/oda/Chamba/personal/proyectos/tui-port`:
+
+| Dato | Valor |
+| :--- | :--- |
+| Generación | `2026-12-02T15:48:50Z` |
+| Store | `u48d428fad1d944f1g1` |
+| Tamaño | 1 254 nodos / 5 858 aristas (`status: ready`) |
+| Metadatos | `index_mode: full`, `recording_status: complete`, `coverage_version: 3`, `generation_matches: true` |
+| Cobertura registrada | `ignored_files_stored: 1` / `ignored_files_total: 1`, `hash_records_complete: true`, `unresolved_calls_complete: false` |
+| Sin incidencias | `parse_partial: 0`, `parse_unusable: 0`, `unresolved_calls: 0`, `skipped: 0` |
+
+`check_index_coverage` (`diagnostics: full`, `format: json`) sobre las 12 rutas
+clave (todas con `status: no_recorded_issue`, `freshness: metadata_match`,
+`content_verified: true`,
+`recommended_action: use_graph_with_best_effort_caveat`, `coverage: []`):
+
+| Ruta | Resultado |
+| :--- | :--- |
+| `internal/domain/socket.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/domain/socket_test.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/domain/process.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/domain/snapshot.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/domain/snapshot_test.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/domain/errors.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/domain/limits.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/domain/doc.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/tui/textsafe/textsafe.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/tui/textsafe/textsafe_test.go` | `no_recorded_issue`, `metadata_match: true` |
+| `internal/ports/monitor.go` | `no_recorded_issue`, `metadata_match: true` |
+| `cmd/tui-port/main.go` | `no_recorded_issue`, `metadata_match: true` |
+
+Caveats del grafo:
+
+- La señal es `best_effort`: «No recorded issue does not prove graph or source
+  completeness; read flagged source and qualify claims when metadata is changed
+  or unavailable».
+- `index_status` reporta `not_indexed` truncado con 3 directorios y 1 archivo
+  (`dirs_count: 3`, `files_count: 1`, `truncated: true`; omitidos 3 y 1).
+- `doc_links.unresolved.status: error` (el índice es anterior a los enlaces de
+  comentarios de documentación y pide re-indexar), `cross_repo.status:
+  never_run` y `watch.watched: false` (`reason: not_session_project`).
+- Por eso toda afirmación de comportamiento en este contrato se respalda con
+  lectura directa de las fuentes y tests de `tui-port` v0.2.0, no solo con el
+  grafo.
+
+### 1.2 Limitaciones verificadas del baseline
+
+| Limitación | Evidencia en `tui-port` |
+| :--- | :--- |
+| `Snapshot.Truncated` se propaga desde el adaptador, pero ninguna vista lo muestra | `internal/domain/snapshot.go:11`; `internal/adapters/procfs/service_linux.go:71,80-82,102,184-207`; `README.md:599-601` («hoy ninguna vista lo muestra»); no hay referencias a `Truncated` en `internal/tui/**/view.go` ni en modelos de UI |
+| UDP con código `07` (datagrama ligado) se muestra como `listen` | `internal/adapters/procfs/sockets.go:17-22,139-148`; `internal/domain/socket.go:36,135-138`; `README.md:591-593`; test `internal/adapters/procfs/sockets_test.go:112-145` |
+| Sin privilegios solo se atribuyen los procesos propios (las tablas `/proc/net/*` son legibles, `/proc/<pid>/fd` no) | `README.md:67-89`; `.agents/procfs.md` (permisos); fixture con socket sin dueño en `internal/adapters/procfs/service_linux_test.go:167-170` y `275-303` |
+| El stub no Linux devuelve `ErrUnsupported` en cada lectura | `internal/adapters/procfs/service_other.go:14-38`; `internal/adapters/procfs/doc.go:8`; `README.md:602`; no existe `service_other_test.go` |
+| El adaptador no Linux no tiene test propio | listado de `*_test.go`: solo `service_linux_test.go` (build tag `//go:build linux`) |
+| `tui-port` no expone estado de truncamiento en la UI | `internal/tui/components/porttable/model.go` no tiene campo/estado para `Snapshot.Truncated`; `Snapshot` se reduce a sockets/procesos en `applySnapshot` (`update.go:78-104`) |
+
+## 2. Unidad de paridad, reglas y fixtures
+
+### 2.1 Definición y medición
+
+- **Unidad de paridad:** el resultado observable de cada tipo/función portada
+  sobre las mismas entradas: cadenas de dominio, `ID`, scopes, conteos,
+  saneamiento, parseo de `/proc`, errores (clase/variante), filtrado y orden de
+  la tabla, catálogo/validación de keymap y el contrato de CLI/config (stdout,
+  stderr, exit code y archivos escritos con contenido y permisos). En la GUI la
+  paridad es de datos, estados, textos, orden, acciones y guardas; no de píxeles.
+- **Corpus:** los tests Go de `tui-port` (listados en §5), portados con las
+  mismas tablas de casos, fixtures y aserciones, más invocaciones de CLI y
+  archivos de configuración representativos. Los fixtures de `procfs` se
+  construyen en directorios temporales, nunca sobre `/proc` del host.
+- **Medición:** se ejecutan los tests Go de referencia y los tests Rust sobre el
+  mismo corpus; el reporte de cada fase indica cuántos tests/casos se portaron
+  y cuántas diferencias hay. La paridad no se declara sin ese denominador.
+- **Estado real hoy:** en `portview` solo existe el scaffold 0.1.0
+  (`Cargo.toml` + `src/main.rs` stub); no existe `crates/` ni ningún test Rust.
+  La cohorte inicial (dominio + `textsafe`) pertenece a 0.1.1 y todavía no está
+  implementada en el árbol de trabajo.
+
+### 2.2 Dominio (0.1.1) — regla ↔ Rust ↔ test
+
+Todos los tests Rust previstos viven en `crates/portview-core` y no tocan
+sistema operativo ni Iced.
+
+| Regla / comportamiento | Go (`tui-port` v0.2.0) | Rust previsto (`0.1.1`) | Test Go | Test Rust previsto |
+| :--- | :--- | :--- | :--- | :--- |
+| `Protocol`: `TCP`, `TCP6`, `UDP`, `UDP6` en ese orden; `String` devuelve `tcp`, `tcp6`, `udp`, `udp6`; `IsUDP` solo UDP/UDP6 | `internal/domain/socket.go:8-34` | `domain::socket::Protocol` + `Display` + `is_udp` | `internal/domain/socket_test.go:5-30` (`TestProtocolString`, `TestProtocolIsUDP`) | `domain::socket::tests::{protocol_string, protocol_is_udp}` |
+| `SocketState`: 13 variantes (`Unknown`=0 … `NewSynRecv`=12); `String` exacto: `unknown`, `established`, `syn_sent`, `syn_recv`, `fin_wait1`, `fin_wait2`, `time_wait`, `close`, `close_wait`, `last_ack`, `listen`, `closing`, `new_syn_recv` | `internal/domain/socket.go:36-84` | `domain::socket::SocketState` + `Display` (mismos discriminantes) | `internal/domain/socket_test.go:32-55` (`TestSocketStateString`) | `domain::socket::tests::socket_state_string` |
+| `Endpoint`: comodín si `Addr` es `""`, `"0.0.0.0"` o `"::"`; `String` usa `*` para comodín, corchetes si contiene `:` y `:puerto` decimal | `internal/domain/socket.go:86-113` | `domain::socket::Endpoint` + `is_wildcard` + `Display` | `internal/domain/socket_test.go:57-90` (`TestEndpointString`, `TestEndpointIsWildcard`) | `domain::socket::tests::{endpoint_string, endpoint_is_wildcard}` |
+| `Socket`: campos `Protocol`, `Local`, `Remote`, `State`, `UID: u32`, `Inode: u64`, `PID` (0 = sin dueño); `ID` = `proto:inode` si `Inode != 0`, si no `proto:local:remote:state`; `IsListening` = `State == Listen`; `HasPeer` = `Remote.Port != 0 && !wildcard`; `Attributed` = `PID > 0` | `internal/domain/socket.go:115-148` | `domain::socket::Socket` con `id`, `is_listening`, `has_peer`, `attributed` | `internal/domain/socket_test.go:92-110,112-138,140-149` (`TestSocketIDPrefersInode`, `TestSocketInScope`, `TestSocketAttributed`); `IsListening`/`HasPeer` sin test directo, cubiertos por `InScope`/`Counts` | `domain::socket::tests::{socket_id_prefers_inode, socket_in_scope, socket_attributed}` |
+| `Scope`: `All`=0, `Listen`=1, `Connected`=2; `String` `all`/`listen`/`connected`; `InScope`: listen → `IsListening`, connected → `!IsListening && HasPeer`, all → `true` | `internal/domain/socket.go:150-180` | `domain::socket::Scope` + `Display` + `Socket::in_scope` | `internal/domain/socket_test.go:112-138` (`TestSocketInScope`); `Scope.String` sin test directo | `domain::socket::tests::socket_in_scope` |
+| `Process`: `PID`, `PPID`, `Name`, `Cmdline`, `User`, `RSS: u64`, `Threads`, `StartedAt`, `StartTicks: u64`; `ProcessRef { PID, StartTicks }`; `Ref()` = `{PID, StartTicks}`; `Label` = `Name` o `pid <PID>` | `internal/domain/process.go:8-44` | `domain::process::{Process, ProcessRef}`; `Process::process_ref(&self) -> ProcessRef`, `Process::label(&self) -> String`; `started_at: Option<SystemTime>` (§3), `start_ticks: u64` | `internal/domain/snapshot_test.go:64-84` (`TestProcessLabel`, `TestSignalString`); `ProcessRef` se ejercita en `procfs` y `porttable` | `domain::process::tests::{process_label, signal_string}`; `process_ref` indirecto en tests de `procfs`/`porttable` |
+| `Signal`: `SignalKill`=0, `SignalTerm`=1; `String` `KILL`/`TERM` | `internal/domain/process.go:46-60` | `domain::process::Signal` + `Display` | `internal/domain/snapshot_test.go:75-84` (`TestSignalString`) | `domain::process::tests::signal_string` |
+| `Snapshot`: `TakenAt`, `Sockets`, `Processes`, `Truncated`; `Process(pid)` devuelve el primero con ese PID; `SocketsOf(pid)` en orden del snapshot y vacío para `pid <= 0`; `Counts` = puertos (`len(sockets)`), procesos (`len(processes)`), `Listening` (`IsListening`, con prioridad sobre `HasPeer`), `Connected` (`HasPeer` si no es listening), `RSS` (suma de todos los procesos); no depende del scope | `internal/domain/snapshot.go:5-71` | `domain::snapshot::{Snapshot, Counts}`; `Snapshot::process(&self, pid) -> Option<&Process>`, `Snapshot::sockets_of(&self, pid) -> Vec<&Socket>`, `Snapshot::counts(&self) -> Counts` | `internal/domain/snapshot_test.go:5-62` (`TestSnapshotProcess`, `TestSnapshotSocketsOf`, `TestSnapshotCounts`) | `domain::snapshot::tests::{snapshot_process, snapshot_sockets_of, snapshot_counts}` |
+| Errores sentinela: `ErrInvalidArgument`, `ErrNotFound`, `ErrPermissionDenied`, `ErrUnavailable`, `ErrUnsupported`, `ErrProcessProtected`, `ErrProcessChanged`, `ErrTooLarge`; los adaptadores los envuelven con `%w`; la cancelación usa el error del contexto | `internal/domain/errors.go:5-15` | `domain::Error` (en `domain/errors.rs`, re-exportado por `domain`), `thiserror`, con las 8 variantes y sus mensajes exactos en español: `argumento inválido` (`ErrInvalidArgument`), `no encontrado` (`ErrNotFound`), `permiso denegado` (`ErrPermissionDenied`), `monitor no disponible` (`ErrUnavailable`), `sistema no soportado` (`ErrUnsupported`), `proceso protegido` (`ErrProcessProtected`), `el proceso cambió` (`ErrProcessChanged`), `demasiados elementos` (`ErrTooLarge`) | sin `errors_test.go`; cubierto en `config_test.go`, `service_linux_test.go` y tests de `porttable` | clasificación vía los tests portados de `config`/`procfs`/`porttable` |
+| Límites: `MAX_SOCKETS`=8192, `MAX_PROCESSES`=8192, `MAX_FD_LINKS_PER_PROCESS`=4096, `MAX_CMDLINE_BYTES`=4096, `MAX_PROCESS_NAME_BYTES`=256, `MAX_USER_LOOKUPS`=512 | `internal/domain/limits.go:3-12` | `domain::limits` con las 6 constantes del plan: `MAX_SOCKETS`, `MAX_PROCESSES`, `MAX_FD_LINKS_PER_PROCESS`, `MAX_CMDLINE_BYTES`, `MAX_PROCESS_NAME_BYTES`, `MAX_USER_LOOKUPS` | `service_linux_test.go:317-342` (tope de sockets), `processes_test.go:252-288` (tope de usuarios), `processes_test.go:345-369` (`readCapped`), `config_test.go:479-507` (1 MiB) | cubiertos por los tests portados de `procfs` y `config` |
+
+### 2.3 Saneamiento (`textsafe`, 0.1.1) — regla ↔ Rust ↔ test
+
+| Regla / comportamiento | Go (`tui-port` v0.2.0) | Rust previsto (`0.1.1`) | Test Go | Test Rust previsto |
+| :--- | :--- | :--- | :--- | :--- |
+| `Sanitize("")` = `""`; `\t` → 4 espacios; controles (`unicode.IsControl`, categoría Cc), formato (`unicode.Cf`) y `U+2028`/`U+2029` → un espacio; el resto se conserva; idempotente | `internal/tui/textsafe/textsafe.go:14-37` (11 casos en la tabla de test: plain, spanish, csi, osc52, c1-csi, bel, newline, tab, bidi, line-separator, zero-width) | `textsafe::sanitize(&str) -> String` usando `unicode-general-category` (`Control`, `Format`) + `U+2028`/`U+2029` | `internal/tui/textsafe/textsafe_test.go:9-43` (`TestSanitizeNeutralizesTerminalSequences`) | `textsafe::tests::neutralizes_terminal_sequences` (misma tabla + idempotencia) |
+| La salida no contiene Cc/Cf ni `U+2028`/`U+2029` y preserva el texto imprimible (`fin`) | `internal/tui/textsafe/textsafe.go:17-37` | `textsafe::sanitize` | `internal/tui/textsafe/textsafe_test.go:45-59` (`TestSanitizeLeavesNoControlOrFormatRunes`) | `textsafe::tests::leaves_no_control_or_format_runes` |
+| Seeds de fuzz: `"nginx"`, `"\x1b]52;c;SGVsbG8=\x07"`, `"a\tb"`, `"a\nb"`, `"\u202eabc"`, `"\x9b2J"`; propiedades: sin Cc/Cf/U+2028/U+2029 e idempotencia; el corte de `1<<12` bytes es del fuzz, no de `Sanitize` | `internal/tui/textsafe/textsafe_test.go:61-88` (`FuzzSanitize`) | `textsafe::tests::fuzz_seeds_are_sanitized_and_idempotent`; target formal de fuzz en 0.1.10 | `FuzzSanitize` | test normal con los 6 seeds en 0.1.1; fuzz target formal en 0.1.10 |
+| Se aplica a todo texto no literal antes de renderizar: `Name`, `User`, `Cmdline`, filtro mostrado, ruta/valores de la config, toasts, errores de `main` en `stderr` | `porttable` (`model.go:164-173`, `view.go:170,178`), `inspector` (`view.go:353-357`), `app` (`model.go:626,660`, `layout.go:185,414-444`), `main.go:36` | mismas fronteras en `portview-app`/`portview-core` | `porttable/security_test.go:12-115`; `inspector/security_test.go:10-29`; `app/security_test.go:10-45` | tests portados equivalentes en 0.1.7–0.1.9 + tests de `textsafe` en 0.1.1 |
+
+Nota: la decodificación de los bytes leídos de `/proc` se define en las fases
+de `adapters::procfs` (0.1.2–0.1.4); `textsafe::sanitize(&str)` recibe texto ya
+decodificado.
+
+### 2.4 Resto de módulos — comportamiento ↔ Rust ↔ evidencia Go
+
+| Módulo / regla | Go (`tui-port` v0.2.0) | Rust destino (fase) | Evidencia Go | Cobertura Rust prevista |
+| :--- | :--- | :--- | :--- | :--- |
+| Puerto `MonitorService`: `Snapshot(ctx)` y `Kill(ctx, ProcessRef, Signal)`; toda operación externa respeta cancelación; la UI no importa adaptadores | `internal/ports/monitor.go:11-16`; `.agents/architecture.md` | `portview-core::ports` (`MonitorService`, `CancelToken`) · 0.1.2 | sin `*_test.go` propio; se ejercita con monitor falso en `porttable/model_test.go` y con el adaptador en `service_linux_test.go` | Contrato ejercitado por el monitor falso de `portview-app` y por los adaptadores Linux/Unsupported |
+| Tablas `/proc/net/{tcp,tcp6,udp,udp6}`: orden de lectura, cabecera descartada, mínimo 10 columnas, filas malformadas se saltan, endpoint hex little-endian (IPv4 4 bytes; IPv6 cuatro words de 4 bytes), `stateOf` (UDP `01`→`established`, UDP `07`→`listen`; resto por tabla TCP), tope de sockets | `internal/adapters/procfs/sockets.go:14-178`; `service_linux.go:21-36,181-215` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `sockets_test.go:22-257` (7 tests + `FuzzParseNetFile`); `service_linux_test.go:109-341` | Tests portados en 0.1.2–0.1.4 + seeds de fuzz como test |
+| Dueños: recorre `<root>/<pid>/fd`, `socket:[inode]` con inode > 0, primer PID gana, ignora fd ilegibles y procesos que desaparecen, `pidOf` solo dígitos > 0, tope 8192 procesos y 4096 fds por proceso, marca truncamiento, consulta contexto cada 64 entradas | `internal/adapters/procfs/processes.go:23-142`; `service_linux.go:65-104` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `processes_test.go:157-216` (`TestSocketInode`, `TestPIDOf`, `TestOwnerPIDs`); `service_linux_test.go:109-303` | Tests portados en 0.1.2–0.1.4 |
+| Metadatos: `status` (`Name` recortado a 256 bytes sin partir rune; `Uid` primero; `VmRSS` KiB→bytes; `PPid`; `Threads`), `cmdline` NUL→espacios (tope 4096), `stat` campo 22 tras el último `)`, `btime` de `/proc/stat`, `StartedAt = btime + ticks/100 s` (sin `btime` queda cero), caché UID→usuario con tope 512 y fallback al UID numérico | `internal/adapters/procfs/processes.go:144-394` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `processes_test.go:66-155,218-343`; `service_linux_test.go:109-273` | Tests portados en 0.1.2–0.1.4 |
+| Límites del adaptador: `maxNetTableBytes`=4 MiB, `maxStatusBytes`=64 KiB, `maxStatBytes`=8 KiB, `clockTicks`=100, `ctxCheckEvery`=64; `readCapped` lee `límite+1`, devuelve el corte y un flag; `Snapshot.Truncated` se propaga | `internal/adapters/procfs/processes.go:23-38,396-424`; `service_linux.go:24-25,184-207` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `processes_test.go:345-369` (`TestReadCapped`); `service_linux_test.go:317-342` | Tests portados en 0.1.2–0.1.4 |
+| `Kill`: contexto cancelado → error de cancelación; `pid<=0` o señal desconocida → `ErrInvalidArgument`; `pid==1` o `pid==self` → `ErrProcessProtected`; `StartTicks==0` → `ErrProcessChanged`; relee `<pid>/stat` y si no coincide → `ErrProcessChanged`; `ENOENT`→`ErrNotFound`; `EPERM`/`EACCES`→`ErrPermissionDenied`; sin shell, `kill(1)` ni `os/exec`; emisor inyectable | `internal/adapters/procfs/service_linux.go:106-179,237-247`; `processes.go:211-232` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `service_linux_test.go:358-482` (`TestKillRejectsInvalidArguments`, `TestKillProtectsCriticalProcesses`, `TestKillRejectsCanceledContext`, `TestKillVerifiesTheProcessIdentity`, `TestSignalErrorTranslates`) | Tests portados en 0.1.2–0.1.4 |
+| Stub no Linux: `New` siempre acierta; `Snapshot`/`Kill` devuelven `ErrUnsupported` con el `GOOS` | `internal/adapters/procfs/service_other.go:14-38` | `portview-core::adapters::procfs::UnsupportedService` · 0.1.2–0.1.4 | sin test propio en Go | test Rust previsto: construcción OK y ambas operaciones devuelven `ErrUnsupported` |
+| Config flags/env/archivo: precedencia `flags > env > archivo > defaults`; `--version`, `--list-themes`, `--list-keys` salen sin leer config; `--init-config` gana sobre `--print-config`; `--print-config` comparte reglas de carga; ruta explícita inexistente es error y la ausente por defecto se ignora; `split_width` negativo es error | `internal/config/config.go:57-157`; `file.go:188-242` | `portview-core::config` · 0.1.5 | `config_test.go:52-772` (ruta, precedencia, errores, init, print, precedencia de salidas tempranas) | tests portados equivalentes |
+| JSON estricto: solo `theme`, `split_width`, `split_collapsed`, `keys`; campos desconocidos, JSON inválido, datos extra, `null` en tecla o >1 MiB → error; `keys` acepta string o lista (lista vacía se conserva y falla en `Apply`); archivo debe ser regular (FIFO/dispositivo rechazados); sin escritura si el archivo existente es inválido | `internal/config/file.go:14-186,207-281` | `portview-core::config` · 0.1.5 | `file_test.go:25-152`; `security_test.go:69-87` (`FuzzDecodeFile`); `security_linux_test.go:14-45`; `config_test.go:479-534` | tests portados (seeds de `FuzzDecodeFile` como test normal) |
+| Escritura: `BaseFile` exacto (4 claves, salto final), directorios `0750`, archivo `0600`, temporal en el directorio destino + rename atómico, `--force` para sobrescribir, sin seguir symlink al escribir, `SaveSplit` conserva tema/keys y crea directorio/archivo, sin temporales huérfanos | `internal/config/file.go:18-136` | `portview-core::config` · 0.1.5 | `config_test.go:772-1031`; `security_test.go:10-67` | tests portados equivalentes |
+| `--print-config`: JSON indentado con `config_path` (solo si se cargó archivo), `theme` resuelto, `split_width` no negativo, `split_collapsed`, `keys` como objeto (nunca `null`); valida el tema contra el catálogo; `--list-themes` marca `(default)`; `--list-keys` TSV `accion\tscope\tteclas\ttipo` con defaults sin overrides | `cmd/tui-port/main.go:127-216` | `portview-app` (`cli.rs`, `main.rs`) · 0.1.9 | `cmd/tui-port/main_test.go:23-144` | tests CLI portados |
+| Keymap: 4 scopes (`root`, `ports`, `inspector`, `filter`), catálogo de acciones y teclas por defecto; `quit` `q`+`ctrl+c` fija; `filter_apply`/`filter_cancel` no configurables; reservadas `ctrl+c`, `esc`, `enter`; parser canónico (`escape`→`esc`, `return`→`enter`, `pageup`→`pgup`, `pagedown`→`pgdown`, `space`, `ctrl+`/`alt+` + runa imprimible, `shift+tab`, `shift+left`/`shift+right`, runa única conserva caja); `Apply` valida en orden alfabético, rechaza acción desconocida/no configurable/lista vacía/tecla inválida/reservada, deduplica, no muta el registry; conflicto dentro del mismo scope es error; `Label` une con `" / "` | `internal/tui/keymap/keymap.go:15-394`; `parse.go:10-164` | `portview-core::keymap` · 0.1.6; adaptador de eventos Iced en `portview-app` · 0.1.8 | `keymap_test.go:8-166` (8 tests) | Tests portados en 0.1.6 + test del adaptador Iced en 0.1.8 |
+| Temas: catálogo de 4 (`tokyonight-night` default, `catppuccin-mocha`, `dracula`, `gruvbox-dark`) en orden, colores exactos de canvas/header/selection/divider/modal/foreground/muted/accent/green/red; `ThemeByName` recorta espacios y falla desconocido; `Apply` reconstruye tokens y `CurrentTheme` lo refleja | `internal/tui/styles/styles.go:10-283` | `portview-app::theme` · 0.1.7 | `styles_test.go:9-117` (4 tests) | catálogo/default/lookup portados; tokens adaptados a la paleta de Iced |
+| App raíz: pestañas `Listen`/`Conectadas`/`Todas` (default Listen; cambiar pestaña da foco a la tabla), foco tabla/detalle (`tab`/`shift+tab`), detalle minimizado (`f2`, botón), split `40`/`24`/62 % con pasos de 2 y persistencia `split_width`/`split_collapsed`; overlays `?` (ayuda) y `,` (config read-only) que bloquean ratón y solo responden a salir, su tecla y `esc`; `ctrl+c` sale siempre; toast 3 s con `aviso: `; estados vacíos y errores con textos accionables | `internal/tui/app/model.go:23-699`; `layout.go:16-599`; `keymap.go:8-33` | `portview-app` (`app`, `view`) · 0.1.7–0.1.9 | `app/model_test.go:173-642` (19 tests); `app/security_test.go:10-45` | Tests portados en 0.1.7–0.1.9; invariantes de layout adaptados a Iced |
+| Porttable: polling 1 s con una sola lectura en vuelo, `seq` descarta respuestas tardías y un fallo conserva el último snapshot bueno; timeouts 3 s snapshot / 5 s kill; orden `puerto`→`rss`→`proceso`→`pid` con desempate por puerto local, protocolo e inode; filtro case-insensitive de 64 caracteres sobre proto, local, remoto, estado, UID y usuario (y PID/nombre si el socket está atribuido); selección por `Socket.ID()` conservada entre refrescos; pestaña no relee `/proc`; fila sin dueño `?`/`-`; guardas antes de señalar (`attributed`, `pid<=1`/propio, `StartTicks != 0`); `writing` bloquea segunda señal; clic nunca señala; rueda 3 filas; avisos y errores saneados | `internal/tui/components/porttable/model.go:27-870`; `update.go:18-393`; `view.go:16-295` | `portview-app` (`components`, `view`) · 0.1.7–0.1.9 | `porttable/model_test.go:285-870` (16 tests); `update_test.go:38-475` (13 tests); `security_test.go:12-115` (4 tests) | Tests portados en 0.1.7–0.1.9 + tests del modal de confirmación |
+| Inspector: read-only y solo scroll; secciones socket, proceso y puertos del proceso (orden local port + protocolo; seleccionado marcado); sin dueño explica y sugiere root; `SetSelection` no reconstruye si la clave no cambia y solo reinicia scroll al cambiar de socket; cmdline saneada, ajustada a 6 líneas con `…`; `startedLabel` `-` si `StartedAt` cero; uptime con skew negativo acotado a 0; bytes en KiB/MiB/GiB | `internal/tui/components/inspector/model.go:19-224`; `view.go:16-557` | `portview-app` (`components`, `view`) · 0.1.7–0.1.9 | `inspector/model_test.go:139-492` (13 tests); `inspector/security_test.go:10-29` | tests portados equivalentes |
+
+## 3. Diferencias aceptables
+
+Lista cerrada; cualquier otra diferencia observable entra en §4 o requiere una
+decisión datada del dueño del contrato.
+
+| Diferencia | Alcance |
+| :--- | :--- |
+| Render Iced frente a TUI (terminal) | La GUI usa widgets de Iced 0.14 en lugar de celdas/ANSI; no hay paridad de píxeles, colores de terminal ni disposición exacta. Se preservan datos, estados, textos, orden, filtros, acciones, atajos, guardas y la paleta semántica de cada tema. |
+| Formato de `--help` | El texto, orden de líneas y ayuda pueden cambiar por los de `portview`; se preservan los flags aceptados y que `--help`/`-h` salga con código 0 sin leer la configuración. |
+| Nombres y rutas | Binario `portview`; variables `PORTVIEW_CONFIG` y `PORTVIEW_THEME`; ruta por defecto `$XDG_CONFIG_HOME/portview/config.json`; prefijo de versión/UI `portview`. El esquema del JSON (`theme`, `split_width`, `split_collapsed`, `keys`) y la precedencia de carga no cambian. |
+| Tiempos | `time.Time` → `SystemTime` en `Snapshot::taken_at: SystemTime` (la aserción Go sobre `TakenAt` «no cero» se adapta a que la marca sea posterior al inicio de la lectura); `time.Time` cero → `None` en `Process::started_at: Option<SystemTime>`: sin `btime` o sin `<pid>/stat`, `started_at = None` y la UI muestra `-`; `start_ticks` se conserva si `<pid>/stat` es legible. |
+| Confirmación modal de señales | `portview` exige confirmación explícita en un modal antes de enviar `SIGKILL`/`SIGTERM` (requisito de seguridad de la GUI); `tui-port` envía con `x`/`t` en un paso. Es la única divergencia de UX aceptada en señales: cancelar no produce comando, y las guardas de §4 siguen aplicándose antes y después de confirmar. |
+
+## 4. Diferencias inaceptables
+
+| Área | Regla obligatoria en Rust | Evidencia Go (`tui-port` v0.2.0) |
+| :--- | :--- | :--- |
+| Guardas de señales | `Kill` recibe `ProcessRef` (PID + `start_ticks`), nunca solo un PID; rechaza `pid<=0` o señal desconocida (`ErrInvalidArgument`), `pid==1` o `pid==self` (`ErrProcessProtected`), `StartTicks==0` o `starttime` distinto del actual (`ErrProcessChanged`); relee `<pid>/stat` inmediatamente antes de la syscall; no usa shell ni `kill(1)`; `ESRCH`→`ErrNotFound`, `EPERM`/`EACCES`→`ErrPermissionDenied`; la cancelación se propaga como cancelación; la UI repite las guardas (sin dueño, `pid<=1`/propio, sin `StartTicks`) y no llama al puerto cuando fallan; `writing` impide señales concurrentes | `internal/domain/process.go:25-35`; `internal/adapters/procfs/service_linux.go:106-179,237-247`; `internal/tui/components/porttable/model.go:156-179`; `update.go:255-291`; tests `service_linux_test.go:358-482`, `porttable/update_test.go:284-346`, `security_test.go:56-115` |
+| Estados y scope | `Protocol`/`SocketState`/`Scope` conservan sus valores y strings; UDP `07`→`listen`, UDP `01`→`established` (y el resto por la tabla TCP); `IsListening` solo `State==Listen`; `HasPeer` solo `Remote.Port != 0 && !wildcard`; `Attributed` solo `PID > 0`; `InScope` listen/connected/all exactamente como §2.2; `Counts` no depende del scope y cuenta `Listening` con prioridad sobre `Connected` | `internal/domain/socket.go:8-180`; `internal/domain/snapshot.go:41-71`; `internal/adapters/procfs/sockets.go:139-178`; tests `socket_test.go:5-149`, `snapshot_test.go:41-62`, `sockets_test.go:112-145` |
+| Saneamiento | `textsafe` mantiene la transformación exacta (`\t`→4 espacios; Cc, Cf, `U+2028`, `U+2029`→un espacio; resto intacto; idempotente; texto imprimible preservado); se aplica a `Name`, `User`, `Cmdline`, filtro mostrado, ruta/valores de configuración, toasts, avisos y errores de `stderr`; ninguna secuencia de control o formato de `/proc` o de la config llega a la UI ni a `stderr`; la sanitización no descarta el payload imprimible | `internal/tui/textsafe/textsafe.go:14-37`; puntos de uso en `porttable/{model.go:164-173,view.go:170,178}`, `inspector/view.go:353-357`, `app/{model.go:626,660,layout.go:185,414-444}`, `main.go:36`; tests `textsafe_test.go:9-88` y tests `security_test.go` de app/componentes |
+| Límites y `read_capped` | Constantes exactas de §2.2; topes del adaptador (`maxNetTableBytes` 4 MiB, `maxStatusBytes` 64 KiB, `maxStatBytes` 8 KiB, `clockTicks` 100, `ctxCheckEvery` 64); `read_capped` lee `límite+1` bytes, devuelve el corte y un flag; una tabla cortada o un tope de sockets/procesos marca `Snapshot.truncated`; se corta al llegar a `MaxSockets` y se procesa lo ya leído; primer PID gana; un socket sin dueño queda con `PID` 0 y no rompe el snapshot; `clip` no deja un rune partido; `Name`, `cmdline` y tablas nunca se leen sin tope | `internal/domain/limits.go:3-12`; `internal/adapters/procfs/processes.go:23-38,76-142,396-443`; `service_linux.go:24-25,181-215`; tests `processes_test.go:252-369`, `service_linux_test.go:275-342` |
+| Errores sentinela | Las 8 clases de error de §2.2 existen con la misma semántica y se clasifican sin comparar strings; los adaptadores traducen errores de sistema como en `tui-port`; los errores esperados no hacen panic; la cancelación no se convierte en `ErrUnavailable`; los tests que usan `errors.Is` se portan como aserciones de variante/clasificación | `internal/domain/errors.go:5-15`; `internal/adapters/procfs/service_linux.go:157-179,237-247`; `processes.go:445-455`; `internal/config/config.go:51-55`; tests `service_linux_test.go:344-482`, `config_test.go:479-507` |
+| Configuración | Precedencia `flags > env > archivo > defaults` para ruta y tema; archivo por defecto ausente se ignora y ruta explícita ausente es error; JSON estricto (solo las 4 claves, sin campos desconocidos, sin datos extra, `keys` string o lista pero no `null`, >1 MiB error, archivo debe ser regular y se rechazan FIFO/dispositivo); `split_width` negativo es error; `keys` de longitud 0 se conserva y falla al aplicar; `BaseFile` exacto con salto final; escritura atómica vía temporal en el directorio destino y rename, permisos `0600`, directorios `0750`, sin seguir symlink al escribir, `--force` para sobrescribir, `SaveSplit` conserva tema y keys y no toca un archivo inválido; `--init-config` gana sobre `--print-config`; `--version` y `--list-*` no leen config; `--print-config` imprime `config_path` solo si se cargó archivo y `keys: {}` si no hay overrides; errores a `stderr` con código 1 | `internal/config/config.go:57-157`; `internal/config/file.go:14-136,188-281`; `cmd/tui-port/main.go:29-123,175-216`; tests `config_test.go:52-1031`, `file_test.go:25-152`, `security_test.go:10-87`, `security_linux_test.go:14-45`, `main_test.go:77-129` |
+| Keymap | Catálogo, scopes, IDs de acción, teclas por defecto, teclas fijas, acciones no configurables, teclas reservadas, parser canónico, reglas de `Apply` (orden alfabético de validación, deduplicación, sin mutar el registry, rechazo de lista vacía/tecla inválida/acción desconocida/no configurable/reservada), conflicto intra-scope como error, `Label` con `" / "` y `Match` canonicalizado; el adaptador de eventos Iced traduce a los mismos nombres canónicos sin cambiar semántica; `ctrl+c` sale incluso con filtro u overlay abierto; `filter_apply`/`filter_cancel` siguen fijas | `internal/tui/keymap/keymap.go:15-394`; `internal/tui/keymap/parse.go:10-164`; `internal/tui/app/model.go:282-355`; `internal/tui/components/porttable/update.go:108-159`; tests `keymap_test.go:8-166`, `porttable/update_test.go:409-453`, `app/model_test.go:441-484` |
+
+## 5. Matriz Go → Rust → tests
+
+### 5.1 Estado de implementación
+
+- **0.1.0 — implementado (scaffold):** paquete `portview 0.1.0`, `src/main.rs`
+  que solo imprime `portview 0.1.0`, README/SECURITY/LICENSE, CI y Makefile.
+  No hay lógica de paridad ni tests Rust.
+- **0.1.1 — planificado, todavía no presente en el repo:** workspace con
+  `crates/portview-core` y `crates/portview-app`, módulos `domain` (`socket`,
+  `process`, `snapshot`, `errors`, `limits`) y `textsafe`, y sus tests portados.
+  `crates/` no existe en el árbol a la fecha de este contrato.
+- **0.1.2–0.1.9 — planificado:** `ports`, `adapters::procfs`, `config`, `keymap`
+  en `portview-core`; `theme`, `app`, `components`, `view`, `cli.rs`/`main.rs` en
+  `portview-app`; Iced entra en 0.1.7 y el adaptador de eventos en 0.1.8.
+- **0.1.10 — planificado:** target formal de fuzz para `textsafe` (los seeds de
+  `FuzzSanitize` ya son test normal en 0.1.1).
+- **Tests Rust existentes: ninguno.** La columna «Tests Rust previstos» es el
+  destino planificado, no una lista de tests ya escritos.
+
+### 5.2 Matriz completa
+
+| Go origen (`tui-port` v0.2.0) | Tests Go (archivo:líneas) | Rust destino | Fase | Tests Rust previstos |
+| :--- | :--- | :--- | :---: | :--- |
+| `internal/domain/socket.go` (180 líneas) | `internal/domain/socket_test.go:5-149`: `TestProtocolString` (5), `TestProtocolIsUDP` (21), `TestSocketStateString` (32), `TestEndpointString` (57), `TestEndpointIsWildcard` (77), `TestSocketIDPrefersInode` (92), `TestSocketInScope` (112), `TestSocketAttributed` (140) | `crates/portview-core/src/domain/socket.rs` | 0.1.1 | `domain::socket::tests` con los 8 casos portados |
+| `internal/domain/process.go` (60 líneas) | `internal/domain/snapshot_test.go:64-84`: `TestProcessLabel` (64), `TestSignalString` (75); `ProcessRef` en `service_linux_test.go:358-482` y `porttable/{update,security}_test.go` | `crates/portview-core/src/domain/process.rs` (`Process::process_ref()`) | 0.1.1 | `domain::process::tests::{process_label, signal_string}` + uso de `ProcessRef` en tests portados de `procfs`/`porttable` |
+| `internal/domain/snapshot.go` (71 líneas) | `internal/domain/snapshot_test.go:5-62`: `TestSnapshotProcess` (5), `TestSnapshotSocketsOf` (19), `TestSnapshotCounts` (41) | `crates/portview-core/src/domain/snapshot.rs` (`Snapshot::process -> Option<&Process>`, `Snapshot::sockets_of -> Vec<&Socket>`) | 0.1.1 | `domain::snapshot::tests::{snapshot_process, snapshot_sockets_of, snapshot_counts}` |
+| `internal/domain/errors.go` (15 líneas) | Sin `errors_test.go`; clasificación usada en `config_test.go`, `service_linux_test.go`, `porttable/*_test.go` | `crates/portview-core/src/domain/errors.rs` (`domain::Error`, re-exportado por `domain`, 8 variantes con mensajes exactos en español) | 0.1.1 | Cobertura mediante los tests portados de `config`/`procfs`/`porttable`; sin test dedicado nuevo en 0.1.1 |
+| `internal/domain/limits.go` (12 líneas) | `service_linux_test.go:317-342`, `processes_test.go:252-288,345-369`, `config_test.go:479-507` | `crates/portview-core/src/domain/limits.rs` | 0.1.1 | Cobertura mediante los tests portados de `procfs` y `config` |
+| `internal/domain/doc.go` (3 líneas) | — | Documentación de `domain` en `portview-core` | 0.1.1 | — |
+| `internal/tui/textsafe/textsafe.go` (37 líneas) | `internal/tui/textsafe/textsafe_test.go:9-88`: `TestSanitizeNeutralizesTerminalSequences` (9), `TestSanitizeLeavesNoControlOrFormatRunes` (45), `FuzzSanitize` (61-88) | `crates/portview-core/src/textsafe.rs` | 0.1.1 | `textsafe::tests::{neutralizes_terminal_sequences, leaves_no_control_or_format_runes, fuzz_seeds_are_sanitized_and_idempotent}`; target formal de fuzz en 0.1.10 |
+| `internal/ports/monitor.go` (16 líneas) | Sin tests propios (interfaz); `.agents/testing.md` | `portview-core::ports` (`MonitorService`, `CancelToken`) | 0.1.2 | Contrato ejercitado por el monitor falso de `portview-app` y por los adaptadores Linux/Unsupported |
+| `internal/adapters/procfs/sockets.go` (178 líneas) | `sockets_test.go:22-257`: `TestDecodeEndpoint` (22), `TestDecodeEndpointRejectsMalformed` (86), `TestStateOf` (112), `TestParseNetLine` (146), `TestParseNetLineRejectsShortRows` (171), `TestParseNetFile` (187), `TestParseNetFileEmpty` (221), `FuzzParseNetFile` (230-257) | `portview-core::adapters::procfs` | 0.1.2–0.1.4 | Los 7 tests portados con los mismos fixtures; seeds de `FuzzParseNetFile` como test normal |
+| `internal/adapters/procfs/processes.go` (455 líneas) | `processes_test.go:66-424`: `TestParseStatus` (66), `TestParseStatusWithoutFields` (86), `TestParseCmdline` (98), `TestParseStartTime` (117), `TestParseBootTime` (141), `TestSocketInode` (157), `TestPIDOf` (180), `TestOwnerPIDs` (205), `TestUserCacheCachesHitsAndMisses` (218), `TestUserCacheStopsAtTheLimit` (252), `TestUserCacheNilFallsBack` (289), `TestClip` (297), `TestReadProcessWithoutFiles` (318), `TestReadProcessWithoutBootTime` (335), `TestReadCapped` (345), `FuzzParseStatus` (370), `FuzzParseCmdline` (384), `FuzzParseStartTime` (398), `FuzzParseBootTime` (412) | `portview-core::adapters::procfs` | 0.1.2–0.1.4 | Los 15 tests portados; seeds de los 4 fuzz como tests normales |
+| `internal/adapters/procfs/service_linux.go` (247 líneas) | `service_linux_test.go` (`//go:build linux`) `72-482`: `TestNewUsesProcWhenRootIsEmpty` (72), `TestNewRejectsBadRoots` (90), `TestSnapshotReadsFixture` (109), `TestSnapshotToleratesMissingTables` (275), `TestSnapshotWithoutTables` (306), `TestSnapshotBoundsSockets` (317), `TestSnapshotRejectsCanceledContext` (344), `TestKillRejectsInvalidArguments` (358), `TestKillProtectsCriticalProcesses` (377), `TestKillRejectsCanceledContext` (391), `TestKillVerifiesTheProcessIdentity` (406), `TestSignalErrorTranslates` (456) | `portview-core::adapters::procfs` (Linux) | 0.1.2–0.1.4 | Los 12 tests portados con fixtures en directorio temporal y emisor inyectable; compilación condicionada a Linux |
+| `internal/adapters/procfs/service_other.go` (38 líneas) | Sin `_test.go` (build tag `!linux`) | `portview-core::adapters::procfs` (`UnsupportedService`) | 0.1.2–0.1.4 | Test nuevo: construcción OK y `Snapshot`/`Kill` devuelven `ErrUnsupported` |
+| `internal/adapters/procfs/doc.go` (10 líneas) | — | Documentación de `adapters::procfs` | 0.1.2–0.1.4 | — |
+| `internal/config/config.go` (157 líneas) | `config_test.go:52-772`: `TestParseDefaults` (52), `TestParseEnvironmentDefaults` (82), `TestParseNilGetenv` (116), `TestParseFlagsOverrideEnvironment` (131), `TestParseUnknownFlag` (167), `TestParseUnexpectedArgument` (180), `TestParseHelp` (198), `TestParseVersionSkipsValidation` (204), `TestParseVersionDefaultsOff` (227), `TestParseListFlagsSkipValidation` (239), `TestParseListFlagsDefaultOff` (283), `TestUsageListsFlags` (295), `TestParseConfigDefaultMissing` (313), `TestParseConfigDefaultLoaded` (339), `TestParseConfigExplicitMissing` (365), `TestParseConfigPathPrecedence` (391), `TestParseConfigThemePrecedence` (436), `TestParseConfigFileErrors` (479), `TestParseConfigKeysPreserved` (508), `TestParseConfigSplitLayout` (536), `TestParseConfigSplitWidthNegative` (560), `TestParseVersionSkipsConfigLoad` (570), `TestParseInitConfig` (585), `TestParseInitConfigDefaultPath` (623), `TestParseInitConfigUnresolvablePath` (643), `TestParsePrintConfig` (659), `TestParsePrintConfigThemeFlagWins` (693), `TestParsePrintConfigMissingFile` (706), `TestParsePrintConfigInvalidFile` (715), `TestParseEarlyOutputPrecedence` (725) | `portview-core::config` | 0.1.5 | Los 30 tests portados |
+| `internal/config/file.go` (281 líneas) | `file_test.go:25-152`: `TestKeyListUnmarshalJSON` (25), `TestKeyListEmptyListPreserved` (63), `TestLoadFile` (77), `TestLoadFileValid` (117), `TestDefaultConfigPath` (145); `security_test.go:10-67`: `TestWriteDefaultDoesNotFollowSymlink` (10), `TestWriteDefaultCreatesAPrivateDirectory` (50), `FuzzDecodeFile` (69-87); `security_linux_test.go:14-45`: `TestLoadFileRejectsFIFO` (14), `TestLoadFileRejectsDevice` (36); `config_test.go:772-1031`: `TestWriteDefault` (772), `TestWriteDefaultEmptyPath` (859), `TestWriteDefaultDirectoryTarget` (865), `TestSaveSplitCreatesFile` (899), `TestSaveSplitPreservesThemeAndKeys` (959), `TestSaveSplitInvalidFileNotOverwritten` (996), `TestSaveSplitRejectsInvalidArgs` (1014) | `portview-core::config` | 0.1.5 | Los 16 tests portados; seeds de `FuzzDecodeFile` como test normal |
+| `internal/tui/keymap/keymap.go` (394 líneas) + `parse.go` (164 líneas) | `keymap_test.go:8-166`: `TestCanonicalKey` (8), `TestParseKey` (31), `TestDefaultRegistryCoversEveryScope` (49), `TestRegistryMatch` (60), `TestRegistryApply` (98), `TestRegistryApplyRejects` (121), `TestRegistryApplyDeduplicates` (143), `TestRegistryKeysUsesFixedKeys` (156) | `portview-core::keymap`; adaptador de eventos Iced en `portview-app` | 0.1.6 / 0.1.8 | Los 8 tests portados en 0.1.6; test del mapeo evento Iced → clave canónica en 0.1.8 |
+| `internal/tui/styles/styles.go` (283 líneas) | `styles_test.go:9-117`: `TestCatalog` (9), `TestThemeByNameRejectsUnknown` (28), `TestApplyBuildsTokens` (36), `TestApplyBuildsTheRedesignTokens` (55) | `portview-app::theme` | 0.1.7 | Catálogo, default, lookup y colores semánticos portados; tokens de Iced adaptados |
+| `internal/tui/app/model.go` (694), `layout.go` (611), `keymap.go` (33) | `app/model_test.go:173-642`: `TestNewDefaults` (173), `TestConfiguredLayout` (195), `TestTabsSwitchScope` (210), `TestTabClick` (231), `TestFocusToggles` (249), `TestToggleInspectorPersists` (275), `TestSplitResizePersists` (302), `TestCollapseButton` (327), `TestSplitterDrag` (345), `TestHelpOverlay` (383), `TestConfigOverlay` (419), `TestQuitKeys` (441), `TestFilterCapturesInput` (459), `TestRenderShape` (485), `TestToastLifecycle` (508), `TestCollapsedLayoutUsesFullWidth` (524), `TestChromeRendering` (540), `TestLayoutFitAtHundredColumns` (583), `TestStatusKeepsTheModuleAtEightyColumns` (629); `app/security_test.go:10-45`: `TestConfigOverlayNeutralizesThePath` (10), `TestToastNeutralizesTerminalSequences` (31) | `portview-app` (`app`, `view`) | 0.1.7–0.1.9 | Los 21 tests portados como pruebas de estado/actualización y de layout Iced; invariantes de tamaño adaptados a `iced_test` |
+| `internal/tui/components/porttable/model.go` (834), `update.go` (393), `view.go` (295) | `model_test.go:285-870`: `TestNewDefaults` (285), `TestSnapshotAppliesTheScope` (332), `TestEndpointKeepsThePortWhenTruncated` (363), `TestRowsAreOrderedByPort` (374), `TestSelectionIsCachedAndKeepsTheIDAcrossRefreshes` (428), `TestSetScopeKeepsTheSelectedSocket` (477), `TestSortCyclesTheOrder` (509), `TestFilterNarrowsAndEscapeClears` (554), `TestFilterMatchesEveryField` (598), `TestCountsSummariseTheWholeSnapshot` (651), `TestStateLinesExplainEveryEmptyTable` (674), `TestClickSelectsTheRowUnderThePointer` (714), `TestWheelScrollsTheWindow` (747), `TestViewKeepsTheLineAndWidthInvariants` (785), `TestViewPadsEveryRowToTheWidth` (823), `TestSelectedRowUsesTheGutterAndNoReverseVideo` (843); `update_test.go:38-475`: `TestInitSchedulesALoadAndATick` (38), `TestInitWithoutMonitorReportsUnavailable` (75), `TestTickReloadsAndRearms` (99), `TestTickSkipsWhileALoadIsInFlight` (138), `TestStaleSnapshotIsDropped` (166), `TestRefreshRetriesAfterAFailure` (184), `TestKillKeySignalsAndNotifies` (211), `TestTermKeySendsSIGTERM` (258), `TestSignalGuards` (284), `TestSignalFailureIsReported` (348), `TestStaleActionIsDropped` (387), `TestKeymapDrivesTheTable` (409), `TestCommandsUseABoundedContext` (475); `security_test.go:12-115`: `TestProcessNameCannotInjectTerminalSequences` (12), `TestUnverifiedProcessIsNotSignaled` (56), `TestRecycledProcessIsReported` (80), `TestFilterAndErrorsCannotInjectTerminalSequences` (103) | `portview-app` (`components`, `view`) | 0.1.7–0.1.9 | Los 33 tests portados con monitor falso; tests nuevos del modal de confirmación (cancelar/confirmar) en la misma fase |
+| `internal/tui/components/inspector/model.go` (224), `view.go` (557) | `model_test.go:139-492`: `TestViewAttributed` (139), `TestViewLayout` (187), `TestViewUnattributed` (211), `TestViewEmpty` (236), `TestSetSelectionKeepsAndResetsScroll` (266), `TestUpdateScrollsTheViewport` (309), `TestMouseWheelScrolls` (345), `TestWindowSizeIsIgnored` (357), `TestNewFallsBackToDefaults` (368), `TestCustomBindingScrolls` (377), `TestCmdlineWrapping` (393), `TestHumanBytes` (447), `TestUptimeLabel` (467); `security_test.go:10-29`: `TestViewNeutralizesProcessMetadata` (10) | `portview-app` (`components`, `view`) | 0.1.7–0.1.9 | Los 14 tests portados |
+| `cmd/tui-port/main.go` (216 líneas) | `cmd/tui-port/main_test.go:23-144`: `TestPrintThemes` (23), `TestPrintKeys` (55), `TestPrintConfig` (77), `TestPrintConfigDefaults` (110), `TestPrintConfigRejectsUnknownTheme` (124), `TestVersionLine` (131) | `crates/portview-app/src/main.rs` + `crates/portview-app/src/cli.rs` | 0.1.9 | Los 6 tests portados con salida `portview` y las rutas/env renombradas de §3; casos CLI de exit code 0/1 |
+| Fuera de port: `Dockerfile`, `compose.yaml`, `Makefile`, `.air.toml`, `.goreleaser.yaml`, `.github/workflows/release.yml`, `scripts/install.*`, `bin/` | — | No aplica | — | — |
+
+Cobertura de la matriz: 20 archivos `*_test.go` de `tui-port` v0.2.0, con 181
+funciones `Test*` (más `TestMain` en `config_test.go`) y 7 `Fuzz*` (los fuzz se
+portan como seeds normales salvo el target formal de `textsafe` en 0.1.10). No
+se omite ningún paquete con tests; los paquetes sin test propio
+(`internal/ports`, `service_other.go`) indican su cobertura indirecta o el test
+nuevo previsto.
+
+## 6. Decisión de workspace y dependencias
+
+### 6.1 Layout
+
+Workspace Cargo con dos crates; el binario público es `portview`:
+
+```text
+portview/
+├── Cargo.toml                     # [workspace] members = ["crates/portview-core", "crates/portview-app"]
+└── crates/
+    ├── portview-core/             # dominio puro, sin Iced ni SO en domain
+    │   └── src/
+    │       ├── lib.rs
+    │       ├── domain/{socket, process, snapshot, errors, limits}.rs
+    │       ├── textsafe.rs
+    │       ├── ports/             # MonitorService, CancelToken (0.1.2)
+    │       ├── adapters/procfs/   # Linux + UnsupportedService (0.1.2–0.1.4)
+    │       ├── config/            # 0.1.5
+    │       └── keymap/            # 0.1.6
+    └── portview-app/              # binario `portview`
+        └── src/
+            ├── main.rs            # 0.1.9
+            ├── cli.rs             # 0.1.9
+            ├── theme.rs           # 0.1.7
+            ├── app.rs / view.rs   # 0.1.7–0.1.9
+            └── components/        # porttable, inspector (0.1.7–0.1.9)
+```
+
+- `portview-core`: sin Iced y sin acceso al sistema operativo en `domain`; en
+  0.1.1 solo depende de `thiserror` y `unicode-general-category`. Los módulos
+  `ports`, `adapters::procfs` (solo Linux), `config` y `keymap` se añaden en
+  0.1.2–0.1.6. `textsafe` es puro y queda en core.
+- `portview-app`: binario `portview`, sin Iced hasta 0.1.7; contiene `theme`,
+  `app`, `components`, `view`, `cli.rs` y `main.rs`. El adaptador de eventos
+  Iced del keymap llega en 0.1.8.
+- El scaffold actual de 0.1.0 (paquete raíz + `src/main.rs`) se convierte en
+  workspace en 0.1.1; no se conserva un segundo binario en la raíz.
+
+### 6.2 Dependencias previstas por fase (según plan maestro)
+
+| Fase | Crate | Dependencia | Uso |
+| :---: | :--- | :--- | :--- |
+| 0.1.1 | `portview-core` | `thiserror` `2.0.28` | Errores de dominio con las 8 variantes y su `Display`/fuente |
+| 0.1.1 | `portview-core` | `unicode-general-category` `1.1.0` | Clasificación Cc/Cf en `textsafe` |
+| 0.1.2 | `portview-core` | Sin dependencias nuevas | `ports`: `MonitorService` y `CancelToken` propios |
+| 0.1.2–0.1.4 | `portview-core` | `nix` (solo `cfg(target_os = "linux")`) | Señales (`SIGKILL`/`SIGTERM`), `getpid` y syscalls del adaptador Linux |
+| 0.1.2–0.1.5 | `portview-core` | `tempfile` (dev-dependency) | Fixtures de `/proc` en directorios temporales y tests de archivos/permisos |
+| 0.1.5 | `portview-core` | `serde`, `serde_json` | Config JSON estricto y `BaseFile`/`SaveSplit` |
+| 0.1.5 | `portview-core` | `directories` | Ruta de configuración XDG (`$XDG_CONFIG_HOME/portview/config.json`) |
+| 0.1.6 | `portview-core` | Sin dependencias nuevas | Catálogo, parser y `Apply` del keymap |
+| 0.1.7–0.1.9 | `portview-app` | `iced` `0.14` con feature `tokio` | GUI de escritorio |
+| 0.1.7–0.1.9 | `portview-app` | `iced_test` `0.14` (dev-dependency) | Tests de widgets/vistas |
+| 0.1.8 | `portview-app` | Sin dependencias nuevas | Adaptador de eventos Iced → `portview-core::keymap` |
+| 0.1.9 | `portview-app` | Sin dependencias nuevas | `cli.rs`/`main.rs`; parseo con biblioteca estándar |
+| 0.1.10 | — | Infraestructura de fuzz según plan | Target formal de `textsafe` |
+
+No se añaden dependencias fuera de esta tabla sin decisión explícita. No aplica
+`pnpm`/`npm`: el proyecto es Rust y usa Cargo. Versiones exactas de `serde`,
+`serde_json`, `directories`, `nix`, `tempfile`, `iced` e `iced_test` se fijan al
+implementar cada fase, según el plan maestro.
+
+## 7. Fuera de alcance
+
+- **macOS y Windows reales:** solo compilan con `UnsupportedService`, que
+  devuelve `ErrUnsupported` en `Snapshot` y `Kill`; no hay adaptador de sistema
+  ni permisos/UI específicos de plataforma.
+- **Instaladores, empaquetado y release automation:** `scripts/install.sh`,
+  `scripts/install.ps1`, GoReleaser, workflow de release y publicación de
+  artefactos.
+- **API HTTP:** el port no expone API; no aplica Scalar, Scribe ni Swagger.
+- **Notas de fase no solicitadas:** no se crean notas de seguimiento en
+  ZenNotes ni se actualizan documentos de estado derivados de la fase sin
+  instrucción explícita.
+- **Modificar `tui-port`:** el repositorio origen solo se lee.
+- **Docker/Compose/Dockerfile:** no se añaden al port por decisión del usuario
+  (ver §8).
+
+## 8. Tooling de esta fase
+
+| Dato | Valor verificado |
+| :--- | :--- |
+| Host | Linux; Rust `1.101.0` (`rustc 1.101.0`, `cargo 1.101.0`) en `~/.cargo/bin` |
+| Contenedores | Sin `Dockerfile`, `compose.yaml` ni dependencia de Docker por decisión del usuario; la validación se ejecuta en el host |
+| MSRV | `rust-version = "1.88"` como objetivo de la fase; el `Cargo.toml` del scaffold 0.1.0 aún declara `"1.85"` y se alineará al crear el workspace en 0.1.1; edición 2024 |
+| CI | GitHub Actions, `ubuntu-latest`, Rust stable con `rustfmt` y `clippy`; ejecuta `make fmt-check`, `make lint`, `make test`, `make build` |
+| Flujo local | `Makefile` del repo: `make fmt-check`, `make lint`, `make test`, `make build`, `make doc`; por fase `make lint-pkg PKG=…`, `make test-pkg PKG=… TEST=…`, `make test-run PKG=… TEST=…` |
+| Validación en esta subfase | No se ejecutaron tests ni build: la subfase 0.1.0 solo crea este documento y no existe todavía código Rust que validar |
+
+## 9. Cambios de este contrato
+
+| Fecha | Cambio | Motivo |
+| :--- | :--- | :--- |
+| 2026-12-31 | Versión inicial | Subfase 0.1.0; baseline `tui-port` v0.2.0 (`497d67d`) |

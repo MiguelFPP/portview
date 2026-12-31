@@ -88,6 +88,7 @@ del contenedor; para uso real conviene ejecutar el binario en el host.
 portview/
 ├── .github/workflows/ci.yml   # CI en push y PR a main y develop
 ├── src/main.rs                # stub inicial (imprime la versión)
+├── Makefile                   # targets oficiales (fmt, lint, test, build, doc)
 ├── Cargo.toml                 # metadatos del paquete
 ├── LICENSE
 ├── README.md
@@ -111,13 +112,26 @@ cargo run
 
 El stub imprime `portview 0.1.0` y termina; no abre ventana ni lee `/proc`.
 
-Validación local (la misma que ejecuta el CI):
+## Validación local
 
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --all-targets
-```
+El `Makefile` define los targets oficiales; el CI ejecuta los mismos:
+
+| Target | Qué hace |
+| :--- | :--- |
+| `make fmt-check` | Verifica el formato sin modificar archivos |
+| `make fmt` | Aplica `rustfmt --all` |
+| `make lint` | `clippy --workspace --all-targets -- -D warnings` |
+| `make test` | `cargo test --workspace --all-targets` |
+| `make build` | `cargo build --workspace` |
+| `make doc` | Genera la documentación sin dependencias |
+| `make lint-pkg PKG=<pkg>` | Clippy de un paquete concreto |
+| `make test-pkg PKG=<pkg> TEST=<nombre>` | Un test de librería de un paquete |
+| `make test-run PKG=<pkg> TEST=<nombre>` | Un test exacto (`--exact`) |
+| `make clean` | `cargo clean` |
+
+`CARGO` se puede sobrescribir (`make build CARGO=cargo`). Si `cargo` no está en el
+`PATH` de la shell no interactiva, exporta primero `PATH="$HOME/.cargo/bin:$PATH"`
+(o instala Rust estable con soporte para la edición 2024).
 
 ## Ramas, CI y flujo
 
