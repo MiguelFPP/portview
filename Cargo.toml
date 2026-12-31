@@ -1,0 +1,11 @@
+[package]
+name = "portview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Monitor gráfico de puertos y procesos del host, port en Rust de tui-port"
+license = "MIT"
+repository = "https://github.com/MiguelFPP/portview"
+publish = false
+
+[dependencies]
