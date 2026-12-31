@@ -1,0 +1,13 @@
+[package]
+name = "portview-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Dominio puro y saneamiento de texto de portview"
+publish = false
+
+[dependencies]
+thiserror = "2.0.28"
+unicode-general-category = "1.1.0"

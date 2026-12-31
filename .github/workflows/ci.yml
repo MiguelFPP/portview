@@ -28,10 +28,13 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
 
       - name: Format
-        run: cargo fmt --all -- --check
+        run: make fmt-check
 
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Lint
+        run: make lint
 
       - name: Test
-        run: cargo test --all-targets
+        run: make test
+
+      - name: Build
+        run: make build
