@@ -101,11 +101,16 @@ Caveats del grafo:
   mismo corpus; el reporte de cada fase indica cuántos tests/casos se portaron
   y cuántas diferencias hay. La paridad no se declara sin ese denominador.
 - **Estado real hoy:** workspace Cargo con `crates/portview-core` y
-  `crates/portview-app`; los módulos `domain` (`socket`, `process`, `snapshot`,
-  `errors`, `limits`) y `textsafe` están implementados en `crates/portview-core`
-  y `crates/portview-app` contiene el stub del binario `portview`. Existen 20
-  tests unitarios Rust (16 con filtro `domain::` + 4 con filtro `textsafe::`).
-  Las fases 0.1.2–0.1.10 siguen planificadas.
+  `crates/portview-app`; `portview-core` implementa `domain` (`socket`,
+  `process`, `snapshot`, `errors`, `limits`), `textsafe`, `ports`
+  (`MonitorService`, `CancelToken`, `MonitorError`) y `adapters::procfs` con
+  `sockets` (0.1.2), `processes` y `service_linux` (0.1.3: `Service::new`,
+  `Service::snapshot`; sin `Kill`, `UnsupportedService` ni
+  `impl MonitorService`). `portview-app` contiene el stub del binario
+  `portview`. Existen 60 tests unitarios Rust (16 con filtro `domain::`, 4 con
+  filtro `textsafe::`, 4 con filtro `ports::`, 8 con filtro `procfs::sockets`,
+  3 con filtro `procfs::read_capped`, 18 con filtro `procfs::processes` y 7 con
+  filtro `procfs::service`). Las fases 0.1.4–0.1.10 siguen planificadas.
 
 ### 2.2 Dominio (0.1.1) — regla ↔ Rust ↔ test
 
@@ -146,7 +151,7 @@ decodificado.
 | Tablas `/proc/net/{tcp,tcp6,udp,udp6}`: orden de lectura, cabecera descartada, mínimo 10 columnas, filas malformadas se saltan, endpoint hex little-endian (IPv4 4 bytes; IPv6 cuatro words de 4 bytes), `stateOf` (UDP `01`→`established`, UDP `07`→`listen`; resto por tabla TCP), tope de sockets | `internal/adapters/procfs/sockets.go:14-178`; `service_linux.go:21-36,181-215` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `sockets_test.go:22-257` (7 tests + `FuzzParseNetFile`); `service_linux_test.go:109-341` | Tests portados en 0.1.2–0.1.4 + seeds de fuzz como test |
 | Dueños: recorre `<root>/<pid>/fd`, `socket:[inode]` con inode > 0, primer PID gana, ignora fd ilegibles y procesos que desaparecen, `pidOf` solo dígitos > 0, tope 8192 procesos y 4096 fds por proceso, marca truncamiento, consulta contexto cada 64 entradas | `internal/adapters/procfs/processes.go:23-142`; `service_linux.go:65-104` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `processes_test.go:157-216` (`TestSocketInode`, `TestPIDOf`, `TestOwnerPIDs`); `service_linux_test.go:109-303` | Tests portados en 0.1.2–0.1.4 |
 | Metadatos: `status` (`Name` recortado a 256 bytes sin partir rune; `Uid` primero; `VmRSS` KiB→bytes; `PPid`; `Threads`), `cmdline` NUL→espacios (tope 4096), `stat` campo 22 tras el último `)`, `btime` de `/proc/stat`, `StartedAt = btime + ticks/100 s` (sin `btime` queda cero), caché UID→usuario con tope 512 y fallback al UID numérico | `internal/adapters/procfs/processes.go:144-394` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `processes_test.go:66-155,218-343`; `service_linux_test.go:109-273` | Tests portados en 0.1.2–0.1.4 |
-| Límites del adaptador: `maxNetTableBytes`=4 MiB, `maxStatusBytes`=64 KiB, `maxStatBytes`=8 KiB, `clockTicks`=100, `ctxCheckEvery`=64; `readCapped` lee `límite+1`, devuelve el corte y un flag; `Snapshot.Truncated` se propaga | `internal/adapters/procfs/processes.go:23-38,396-424`; `service_linux.go:24-25,184-207` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `processes_test.go:345-369` (`TestReadCapped`); `service_linux_test.go:317-342` | Tests portados en 0.1.2–0.1.4 |
+| Límites del adaptador: `maxNetTableBytes`=4 MiB, `maxStatusBytes`=64 KiB, `maxStatBytes`=8 KiB, `clockTicks`=100, `ctxCheckEvery`=64; `readCapped` lee `límite+1`, devuelve el corte y un flag; `Snapshot.Truncated` se propaga | `internal/adapters/procfs/processes.go:23-38,396-424`; `service_linux.go:24-25,184-207` | `crates/portview-core/src/adapters/procfs/{mod.rs,processes.rs,sockets.rs,service_linux.rs}` · 0.1.2–0.1.3 | `processes_test.go:345-369` (`TestReadCapped`); `service_linux_test.go:317-342` | `procfs::read_capped_tests::{read_capped_truncates_and_flags_cut, read_capped_propagates_open_error, read_capped_zero_limit_skips_open}` (3, 0.1.2); topes y `truncated` en `procfs::service_linux::tests::snapshot_bounds_sockets` y `procfs::processes::tests::user_cache_stops_at_the_limit` (0.1.3); el error de `close` no propagado está en §3 |
 | `Kill`: contexto cancelado → error de cancelación; `pid<=0` o señal desconocida → `ErrInvalidArgument`; `pid==1` o `pid==self` → `ErrProcessProtected`; `StartTicks==0` → `ErrProcessChanged`; relee `<pid>/stat` y si no coincide → `ErrProcessChanged`; `ENOENT`→`ErrNotFound`; `EPERM`/`EACCES`→`ErrPermissionDenied`; sin shell, `kill(1)` ni `os/exec`; emisor inyectable | `internal/adapters/procfs/service_linux.go:106-179,237-247`; `processes.go:211-232` | `portview-core::adapters::procfs` · 0.1.2–0.1.4 | `service_linux_test.go:358-482` (`TestKillRejectsInvalidArguments`, `TestKillProtectsCriticalProcesses`, `TestKillRejectsCanceledContext`, `TestKillVerifiesTheProcessIdentity`, `TestSignalErrorTranslates`) | Tests portados en 0.1.2–0.1.4 |
 | Stub no Linux: `New` siempre acierta; `Snapshot`/`Kill` devuelven `ErrUnsupported` con el `GOOS` | `internal/adapters/procfs/service_other.go:14-38` | `portview-core::adapters::procfs::UnsupportedService` · 0.1.2–0.1.4 | sin test propio en Go | test Rust previsto: construcción OK y ambas operaciones devuelven `ErrUnsupported` |
 | Config flags/env/archivo: precedencia `flags > env > archivo > defaults`; `--version`, `--list-themes`, `--list-keys` salen sin leer config; `--init-config` gana sobre `--print-config`; `--print-config` comparte reglas de carga; ruta explícita inexistente es error y la ausente por defecto se ignora; `split_width` negativo es error | `internal/config/config.go:57-157`; `file.go:188-242` | `portview-core::config` · 0.1.5 | `config_test.go:52-772` (ruta, precedencia, errores, init, print, precedencia de salidas tempranas) | tests portados equivalentes |
@@ -170,6 +175,7 @@ decisión datada del dueño del contrato.
 | Formato de `--help` | El texto, orden de líneas y ayuda pueden cambiar por los de `portview`; se preservan los flags aceptados y que `--help`/`-h` salga con código 0 sin leer la configuración. |
 | Nombres y rutas | Binario `portview`; variables `PORTVIEW_CONFIG` y `PORTVIEW_THEME`; ruta por defecto `$XDG_CONFIG_HOME/portview/config.json`; prefijo de versión/UI `portview`. El esquema del JSON (`theme`, `split_width`, `split_collapsed`, `keys`) y la precedencia de carga no cambian. |
 | Tiempos | `time.Time` → `SystemTime` en `Snapshot::taken_at: SystemTime` (la aserción Go sobre `TakenAt` «no cero» se adapta a que la marca sea posterior al inicio de la lectura); `time.Time` cero → `None` en `Process::started_at: Option<SystemTime>`: sin `btime` o sin `<pid>/stat`, `started_at = None` y la UI muestra `-`; `start_ticks` se conserva si `<pid>/stat` es legible. |
+| Error de `close` en `read_capped` (2026-12-31) | `tui-port` `readCapped` propaga el error de `file.Close()`; en Rust `File` se cierra al soltar el descriptor y ese error se descarta. Los errores de `open` y `read` sí se propagan con la misma clasificación. |
 | Confirmación modal de señales | `portview` exige confirmación explícita en un modal antes de enviar `SIGKILL`/`SIGTERM` (requisito de seguridad de la GUI); `tui-port` envía con `x`/`t` en un paso. Es la única divergencia de UX aceptada en señales: cancelar no produce comando, y las guardas de §4 siguen aplicándose antes y después de confirmar. |
 
 ## 4. Diferencias inaceptables
@@ -188,22 +194,37 @@ decisión datada del dueño del contrato.
 
 ### 5.1 Estado de implementación
 
-- **0.1.0 — implementado (scaffold):** paquete `portview 0.1.0`, `src/main.rs`
-  que solo imprime `portview 0.1.0`, README/SECURITY/LICENSE, CI y Makefile.
-  No hay lógica de paridad ni tests Rust.
-- **0.1.1 — implementado en el árbol de trabajo (sin commit):** workspace con
+- **0.1.0 — implementado (scaffold, commit `c5e0246`):** paquete
+  `portview 0.1.0`, `src/main.rs` que solo imprime `portview 0.1.0`,
+  README/SECURITY/LICENSE, CI y Makefile. No hay lógica de paridad ni tests Rust.
+- **0.1.1 — implementado (commit `64057a5`):** workspace con
   `crates/portview-core` y `crates/portview-app`, módulos `domain` (`socket`,
-  `process`, `snapshot`, `errors`, `limits`) y `textsafe`, y sus tests portados.
-  `portview-app` solo contiene el stub del binario `portview`.
-- **0.1.2–0.1.9 — planificado:** `ports`, `adapters::procfs`, `config`, `keymap`
-  en `portview-core`; `theme`, `app`, `components`, `view`, `cli.rs`/`main.rs` en
-  `portview-app`; Iced entra en 0.1.7 y el adaptador de eventos en 0.1.8.
+  `process`, `snapshot`, `errors`, `limits`) y `textsafe`, y sus tests portados
+  (16 `domain::` + 4 `textsafe::`). `portview-app` solo contiene el stub del
+  binario `portview`.
+- **0.1.2 — implementado (commit `26f44ae`):** `ports` (`MonitorService`,
+  `CancelToken`, `MonitorError`) y `adapters::procfs` con `sockets` y
+  `read_capped`; tests `ports::` 4, `procfs::sockets` 8 y `procfs::read_capped`
+  3.
+- **0.1.3 — implementado (rama `feature/procfs-core`):**
+  `adapters::procfs::processes` (dueños, `status`/`cmdline`/`stat`/`btime`,
+  `clip`, `UserCache` y `wrap_root_error`) y `adapters::procfs::service_linux`
+  (`Service::new`, `Service::snapshot`, `DEFAULT_ROOT`; sin `Kill`,
+  `UnsupportedService` ni `impl MonitorService`), con `nix 0.32.0` (feature
+  `user`) solo para Linux. Tests `procfs::processes` 18 y `procfs::service` 7;
+  validación filtrada en §8.
+- **0.1.4–0.1.9 — planificado:** `Kill` y `UnsupportedService` en
+  `adapters::procfs`, `config` y `keymap` en `portview-core`; `theme`, `app`,
+  `components`, `view`, `cli.rs`/`main.rs` en `portview-app`; Iced entra en
+  0.1.7 y el adaptador de eventos en 0.1.8.
 - **0.1.10 — planificado:** target formal de fuzz para `textsafe` (los seeds de
   `FuzzSanitize` ya son test normal en 0.1.1).
-- **Tests Rust existentes: 20 tests unitarios**, 16 con filtro `domain::`
-  (socket, process, snapshot, errors, limits) y 4 con filtro `textsafe::`. Las
-  filas de 0.1.2–0.1.10 de la matriz de §5.2 siguen siendo el destino
-  planificado; solo las filas de 0.1.1 listan tests ya escritos.
+- **Tests Rust existentes: 60 tests unitarios**, 16 con filtro `domain::`
+  (socket, process, snapshot, errors, limits), 4 con filtro `textsafe::`, 4 con
+  filtro `ports::`, 8 con filtro `procfs::sockets`, 3 con filtro
+  `procfs::read_capped`, 18 con filtro `procfs::processes` y 7 con filtro
+  `procfs::service`. Las filas de 0.1.4–0.1.10 de la matriz de §5.2 siguen
+  siendo el destino planificado.
 
 ### 5.2 Matriz completa
 
@@ -216,10 +237,10 @@ decisión datada del dueño del contrato.
 | `internal/domain/limits.go` (12 líneas) | `service_linux_test.go:317-342`, `processes_test.go:252-288,345-369`, `config_test.go:479-507` | `crates/portview-core/src/domain/limits.rs` | 0.1.1 | `domain::limits::tests::limits_match_contract` (las 6 constantes); topes cubiertos por los tests portados de `procfs` y `config` (fases futuras) |
 | `internal/domain/doc.go` (3 líneas) | — | `crates/portview-core/src/domain/mod.rs` | 0.1.1 | — |
 | `internal/tui/textsafe/textsafe.go` (37 líneas) | `internal/tui/textsafe/textsafe_test.go:9-88`: `TestSanitizeNeutralizesTerminalSequences` (9), `TestSanitizeLeavesNoControlOrFormatRunes` (45), `FuzzSanitize` (61-88) | `crates/portview-core/src/textsafe.rs` | 0.1.1 | `textsafe::tests::{neutralizes_terminal_sequences, leaves_no_control_or_format_runes, fuzz_seeds_are_sanitized_and_idempotent, empty_is_empty}`; target formal de fuzz en 0.1.10 |
-| `internal/ports/monitor.go` (16 líneas) | Sin tests propios (interfaz); `.agents/testing.md` | `portview-core::ports` (`MonitorService`, `CancelToken`) | 0.1.2 | Contrato ejercitado por el monitor falso de `portview-app` y por los adaptadores Linux/Unsupported |
-| `internal/adapters/procfs/sockets.go` (178 líneas) | `sockets_test.go:22-257`: `TestDecodeEndpoint` (22), `TestDecodeEndpointRejectsMalformed` (86), `TestStateOf` (112), `TestParseNetLine` (146), `TestParseNetLineRejectsShortRows` (171), `TestParseNetFile` (187), `TestParseNetFileEmpty` (221), `FuzzParseNetFile` (230-257) | `portview-core::adapters::procfs` | 0.1.2–0.1.4 | Los 7 tests portados con los mismos fixtures; seeds de `FuzzParseNetFile` como test normal |
-| `internal/adapters/procfs/processes.go` (455 líneas) | `processes_test.go:66-424`: `TestParseStatus` (66), `TestParseStatusWithoutFields` (86), `TestParseCmdline` (98), `TestParseStartTime` (117), `TestParseBootTime` (141), `TestSocketInode` (157), `TestPIDOf` (180), `TestOwnerPIDs` (205), `TestUserCacheCachesHitsAndMisses` (218), `TestUserCacheStopsAtTheLimit` (252), `TestUserCacheNilFallsBack` (289), `TestClip` (297), `TestReadProcessWithoutFiles` (318), `TestReadProcessWithoutBootTime` (335), `TestReadCapped` (345), `FuzzParseStatus` (370), `FuzzParseCmdline` (384), `FuzzParseStartTime` (398), `FuzzParseBootTime` (412) | `portview-core::adapters::procfs` | 0.1.2–0.1.4 | Los 15 tests portados; seeds de los 4 fuzz como tests normales |
-| `internal/adapters/procfs/service_linux.go` (247 líneas) | `service_linux_test.go` (`//go:build linux`) `72-482`: `TestNewUsesProcWhenRootIsEmpty` (72), `TestNewRejectsBadRoots` (90), `TestSnapshotReadsFixture` (109), `TestSnapshotToleratesMissingTables` (275), `TestSnapshotWithoutTables` (306), `TestSnapshotBoundsSockets` (317), `TestSnapshotRejectsCanceledContext` (344), `TestKillRejectsInvalidArguments` (358), `TestKillProtectsCriticalProcesses` (377), `TestKillRejectsCanceledContext` (391), `TestKillVerifiesTheProcessIdentity` (406), `TestSignalErrorTranslates` (456) | `portview-core::adapters::procfs` (Linux) | 0.1.2–0.1.4 | Los 12 tests portados con fixtures en directorio temporal y emisor inyectable; compilación condicionada a Linux |
+| `internal/ports/monitor.go` (16 líneas) | Sin tests propios (interfaz); `.agents/testing.md` | `crates/portview-core/src/ports/mod.rs` (`MonitorService`, `CancelToken`, `MonitorError`) | 0.1.2 | `ports::tests::{cancel_token_starts_active_and_shares_cancellation, monitor_error_cancelled_displays_cancelado, monitor_error_from_domain_is_transparent, cancel_token_is_send_and_sync}` (4); el contrato lo ejercitarán el monitor falso de `portview-app` y los adaptadores (fases futuras) |
+| `internal/adapters/procfs/sockets.go` (178 líneas) | `sockets_test.go:22-257`: `TestDecodeEndpoint` (22), `TestDecodeEndpointRejectsMalformed` (86), `TestStateOf` (112), `TestParseNetLine` (146), `TestParseNetLineRejectsShortRows` (171), `TestParseNetFile` (187), `TestParseNetFileEmpty` (221), `FuzzParseNetFile` (230-257) | `crates/portview-core/src/adapters/procfs/sockets.rs` | 0.1.2 | `procfs::sockets::tests::{decode_endpoint, decode_endpoint_rejects_malformed, state_of, parse_net_line, parse_net_line_rejects_short_rows, parse_net_file, parse_net_file_empty, parse_net_file_fuzz_seeds_respect_limit}` (8: los 7 tests + seeds del fuzz como test normal) |
+| `internal/adapters/procfs/processes.go` (455 líneas) | `processes_test.go:66-424`: `TestParseStatus` (66), `TestParseStatusWithoutFields` (86), `TestParseCmdline` (98), `TestParseStartTime` (117), `TestParseBootTime` (141), `TestSocketInode` (157), `TestPIDOf` (180), `TestOwnerPIDs` (205), `TestUserCacheCachesHitsAndMisses` (218), `TestUserCacheStopsAtTheLimit` (252), `TestUserCacheNilFallsBack` (289), `TestClip` (297), `TestReadProcessWithoutFiles` (318), `TestReadProcessWithoutBootTime` (335), `TestReadCapped` (345), `FuzzParseStatus` (370), `FuzzParseCmdline` (384), `FuzzParseStartTime` (398), `FuzzParseBootTime` (412) | `crates/portview-core/src/adapters/procfs/processes.rs` (+ `read_capped` en `procfs/mod.rs`) | 0.1.3 (`read_capped` en 0.1.2) | `procfs::processes::tests::{parse_status, parse_status_without_fields, parse_cmdline, parse_start_time, parse_boot_time, socket_inode, pid_of, owner_pids, user_cache_caches_hits_and_misses, user_cache_stops_at_the_limit, user_cache_none_falls_back, clip, read_process_without_files, read_process_without_boot_time, parse_status_fuzz_seeds, parse_cmdline_fuzz_seeds, parse_start_time_fuzz_seeds, parse_boot_time_fuzz_seeds}` (18: los 14 tests sin `TestReadCapped` + seeds de los 4 fuzz como tests normales); `TestReadCapped` → `procfs::read_capped_tests` (3, 0.1.2) |
+| `internal/adapters/procfs/service_linux.go` (247 líneas) | `service_linux_test.go` (`//go:build linux`) `72-482`: `TestNewUsesProcWhenRootIsEmpty` (72), `TestNewRejectsBadRoots` (90), `TestSnapshotReadsFixture` (109), `TestSnapshotToleratesMissingTables` (275), `TestSnapshotWithoutTables` (306), `TestSnapshotBoundsSockets` (317), `TestSnapshotRejectsCanceledContext` (344), `TestKillRejectsInvalidArguments` (358), `TestKillProtectsCriticalProcesses` (377), `TestKillRejectsCanceledContext` (391), `TestKillVerifiesTheProcessIdentity` (406), `TestSignalErrorTranslates` (456) | `crates/portview-core/src/adapters/procfs/service_linux.rs` (+ re-export en `procfs/mod.rs`, Linux) | 0.1.3–0.1.4 | `procfs::service_linux::tests::{new_uses_proc_when_root_is_empty, new_rejects_bad_roots, snapshot_reads_fixture, snapshot_tolerates_missing_tables, snapshot_without_tables, snapshot_bounds_sockets, snapshot_rejects_canceled_context}` (7, 0.1.3); `Kill`/`signal_error`/`start_ticks` y sus tests (`TestKill*`, `TestSignalErrorTranslates`) previstos para 0.1.4 |
 | `internal/adapters/procfs/service_other.go` (38 líneas) | Sin `_test.go` (build tag `!linux`) | `portview-core::adapters::procfs` (`UnsupportedService`) | 0.1.2–0.1.4 | Test nuevo: construcción OK y `Snapshot`/`Kill` devuelven `ErrUnsupported` |
 | `internal/adapters/procfs/doc.go` (10 líneas) | — | Documentación de `adapters::procfs` | 0.1.2–0.1.4 | — |
 | `internal/config/config.go` (157 líneas) | `config_test.go:52-772`: `TestParseDefaults` (52), `TestParseEnvironmentDefaults` (82), `TestParseNilGetenv` (116), `TestParseFlagsOverrideEnvironment` (131), `TestParseUnknownFlag` (167), `TestParseUnexpectedArgument` (180), `TestParseHelp` (198), `TestParseVersionSkipsValidation` (204), `TestParseVersionDefaultsOff` (227), `TestParseListFlagsSkipValidation` (239), `TestParseListFlagsDefaultOff` (283), `TestUsageListsFlags` (295), `TestParseConfigDefaultMissing` (313), `TestParseConfigDefaultLoaded` (339), `TestParseConfigExplicitMissing` (365), `TestParseConfigPathPrecedence` (391), `TestParseConfigThemePrecedence` (436), `TestParseConfigFileErrors` (479), `TestParseConfigKeysPreserved` (508), `TestParseConfigSplitLayout` (536), `TestParseConfigSplitWidthNegative` (560), `TestParseVersionSkipsConfigLoad` (570), `TestParseInitConfig` (585), `TestParseInitConfigDefaultPath` (623), `TestParseInitConfigUnresolvablePath` (643), `TestParsePrintConfig` (659), `TestParsePrintConfigThemeFlagWins` (693), `TestParsePrintConfigMissingFile` (706), `TestParsePrintConfigInvalidFile` (715), `TestParseEarlyOutputPrecedence` (725) | `portview-core::config` | 0.1.5 | Los 30 tests portados |
@@ -325,7 +346,9 @@ implementar cada fase, según el plan maestro.
 | MSRV | `rust-version = "1.88"` declarado en el `Cargo.toml` raíz (`[workspace.package]`) y heredado por ambos crates; edición 2024 |
 | CI | GitHub Actions, `ubuntu-latest`, Rust stable con `rustfmt` y `clippy`; ejecuta `make fmt-check`, `make lint`, `make test`, `make build` |
 | Flujo local | `Makefile` del repo: `make fmt-check`, `make lint`, `make test`, `make build`, `make doc`; por fase `make lint-pkg PKG=…`, `make test-pkg PKG=… TEST=…`, `make test-run PKG=… TEST=…` |
-| Validación en esta subfase | En 0.1.1 (host, `PATH="$HOME/.cargo/bin:$PATH"`, sin Docker): `make fmt-check`, `make test-pkg PKG=portview-core TEST='domain::'` (16 passed), `make test-pkg PKG=portview-core TEST='textsafe::'` (4 passed), `make lint-pkg PKG=portview-core`, `make build` y `./target/debug/portview` → `portview 0.1.0`. No se ejecutaron `make test`, `make lint` global ni `make doc` (reservados a 0.1.10/CI). En 0.1.0 se ejecutaron `make fmt-check` y `make build` |
+| Validación 0.1.1 | En 0.1.1 (host, `PATH="$HOME/.cargo/bin:$PATH"`, sin Docker): `make fmt-check`, `make test-pkg PKG=portview-core TEST='domain::'` (16 passed), `make test-pkg PKG=portview-core TEST='textsafe::'` (4 passed), `make lint-pkg PKG=portview-core`, `make build` y `./target/debug/portview` → `portview 0.1.0`. No se ejecutaron `make test`, `make lint` global ni `make doc` (reservados a 0.1.10/CI). En 0.1.0 se ejecutaron `make fmt-check` y `make build` |
+| Validación 0.1.2 | En 0.1.2 (host, sin Docker): `make test-pkg PKG=portview-core TEST='procfs::sockets'` (8 passed), `make test-pkg PKG=portview-core TEST='procfs::read_capped'` (3 passed), `make test-pkg PKG=portview-core TEST='ports::'` (4 passed), `make lint-pkg PKG=portview-core`, `make fmt-check` y `make build` |
+| Validación 0.1.3 | En 0.1.3 (host, `PATH="$HOME/.cargo/bin:$PATH"`, sin Docker): `make fmt-check`, `make test-pkg PKG=portview-core TEST='procfs::processes'` (18 passed), `make test-pkg PKG=portview-core TEST='procfs::service'` (7 passed), `make lint-pkg PKG=portview-core` y `make build`; `Cargo.lock` actualizado con `nix 0.32.0` y `cfg_aliases 0.2.2`. No se ejecutaron `make test`, `make lint` global ni `make doc` |
 
 ## 9. Cambios de este contrato
 
@@ -333,3 +356,4 @@ implementar cada fase, según el plan maestro.
 | :--- | :--- | :--- |
 | 2026-12-31 | Versión inicial | Subfase 0.1.0; baseline `tui-port` v0.2.0 (`497d67d`) |
 | 2026-12-31 | Estado tras 0.1.1 | Workspace con `portview-core`/`portview-app`; `domain` y `textsafe` implementados en el árbol de trabajo; 20 tests unitarios filtrados (`domain::` 16, `textsafe::` 4); §5.2 actualizada con los nombres reales |
+| 2026-12-31 | Estado tras 0.1.2 y 0.1.3 | `ports`, `sockets` y `read_capped` (commit `26f44ae`); `processes` y `service_linux` sin `Kill`/`UnsupportedService` en la rama `feature/procfs-core`; 60 tests unitarios (18 `procfs::processes`, 7 `procfs::service`); §3 añade el error de `close` no propagado por `read_capped`; §5.2 actualizada con archivos y tests reales |
