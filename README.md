@@ -87,17 +87,20 @@ del contenedor; para uso real conviene ejecutar el binario en el host.
 ```text
 portview/
 ├── .github/workflows/ci.yml   # CI en push y PR a main y develop
-├── src/main.rs                # stub inicial (imprime la versión)
+├── crates/
+│   ├── portview-core/         # dominio puro y saneamiento de texto
+│   └── portview-app/          # stub del binario `portview`
 ├── Makefile                   # targets oficiales (fmt, lint, test, build, doc)
-├── Cargo.toml                 # metadatos del paquete
+├── Cargo.toml                 # metadatos del workspace
 ├── LICENSE
 ├── README.md
 └── SECURITY.md
 ```
 
-La arquitectura interna (dominio, puerto de monitor, adaptador `/proc`, capa
-gráfica) se definirá al arrancar el port, manteniendo la separación hexagonal
-del proyecto original.
+El dominio (`socket`, `process`, `snapshot`, `errors`, `limits`) y `textsafe`
+ya viven en `portview-core`; el puerto de monitor, el adaptador `/proc` y la
+capa gráfica se añadirán en fases posteriores, manteniendo la separación
+hexagonal del proyecto original.
 
 ## Requisitos
 
