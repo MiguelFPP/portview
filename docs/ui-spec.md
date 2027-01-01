@@ -1,6 +1,6 @@
 # Especificación visual y de interacción — `portview` (Iced 0.14)
 
-Fecha: 2027-01-01 · Subfase 0.1.9 · Rama: `feature/composition-hardening`
+Fecha: 2027-01-01 · Subfases 0.1.9–0.1.10 · Rama: `feature/composition-hardening`
 
 Este documento fija el diseño visual de la GUI de `portview`, el mapeo desde la
 TUI de `tui-port` v0.2.0 y los criterios de accesibilidad que la implementación
@@ -32,8 +32,12 @@ siendo `docs/parity-contract.md`; aquí se concreta su presentación en Iced.
   (`SIGKILL`/`SIGTERM`) con revalidación de identidad y botones contextuales
   `SIGKILL`/`SIGTERM` en el pie del detalle (ver §11). `run_gui` solo lo invoca
   el binario y no se ejecuta en tests.
+- **0.1.10 (cierre sin cambios visuales):** hardening, wrappers de fuzz en
+  `portview-core::fuzz`, workspace separado `fuzz/` y documentación; no añade ni
+  modifica widgets, geometría, textos, estados, foco, targets ni contraste. La
+  UI implementada es la de 0.1.9 descrita en §2–§11.
 
-En 0.1.7/0.1.8/0.1.9 los tests no abren ventana ni ejecutan
+En 0.1.7–0.1.10 los tests no abren ventana ni ejecutan
 `iced::application(...).run()` ni `iced::run()`. Los tests headless usan
 `iced_test::simulator::Simulator::with_size(Settings::default(), Size::new(...), ...)`
 (por defecto `1280.0 × 800.0`) con `find`/`click` por texto exacto; no se usan
@@ -46,11 +50,20 @@ si hay adaptador y, si no, cae a `tiny-skia`; opcionalmente
 
 | Parámetro | Valor |
 | :--- | :--- |
-| Tamaño por defecto (aplicado en 0.1.9) | `1280 × 800` px lógicos |
-| Tamaño mínimo (aplicado en 0.1.9) | `800 × 520` px lógicos |
+| Tamaño por defecto (aplicado en 0.1.9, vigente en 0.1.10) | `1280 × 800` px lógicos |
+| Tamaño mínimo (aplicado en 0.1.9, vigente en 0.1.10) | `800 × 520` px lógicos |
 | Compacto | ancho `< 1024` px |
 | Regular | ancho `1024–1439` px |
 | Amplio | ancho `≥ 1440` px |
+
+**Aplicado en 0.1.9–0.1.10:** `composition::run_gui` fija la ventana
+`1280 × 800` con mínimo `800 × 520`; la vista Iced calcula el layout con el
+clamp lógico (`MIN_WIDTH = 40`, `MIN_HEIGHT = 10`) y el split del 62 % descrito
+en §2.1. La implementación no tiene condicionales de ancho para los umbrales
+`1024`/`1440`: las reglas compacto/regular/amplio de abajo son la referencia de
+composición y 0.1.10 no añade breakpoints ni cambios visuales nuevos.
+Las verificaciones headless usan el tamaño por defecto del simulador
+(`1280 × 800`) y la geometría pura de `view::tests`.
 
 Reglas de composición:
 
@@ -370,16 +383,28 @@ split usa `divider_focus`/acento para cumplir 3:1.
   con fallo+toast, botones contextuales, foco de teclado inicial en cancelar,
   overlays ayuda/config/toast, tema configurado, persistencia de layout por
   callback y fixture `/proc` temporal con `open_monitor`.
-- `security_tests` (9, filtro `security`): saneamiento de nombre/socket del
+- `security_tests` (10, filtro `security`): saneamiento de nombre/socket del
   modal, bloqueo de teclado/ratón del fondo salvo `ctrl+c`, guardas de proceso
   no verificado/protegido/sin dueño, revalidación de identidad al confirmar,
-  error de proceso reciclado reportado y saneado, stderr/errores CLI saneados y
-  metadatos del detalle neutralizados en la app.
+  error de proceso reciclado reportado y saneado, stderr/errores CLI saneados,
+  metadatos del detalle y endpoint de fila de tabla neutralizados en la app y
+  `security_error_summaries_cover_contract` (10 textos de `describe_error` y
+  `summarize`/`Signal` en una línea de ≤ 160 celdas saneadas).
 - `porttable` (33), `inspector` (14 reales; filtro `inspector` 15 por colisión
   con `app::tests::toggle_inspector_persists`) y `app::` (28) conservan sus
   conteos sin tests nuevos en esos módulos;
-  `config::tests::print_config_json_serializes_defaults` añade 1 en core.
-  Total 256 (134 core + 122 app).
+  `config::tests::print_config_json_serializes_defaults` añade 1 en core y
+  0.1.10 añade 1 test en `security_tests` (H1), sin nuevos en `porttable`,
+  `inspector`, `app::` ni `keymap::` (las tablas existentes se amplían).
+  Total 257 (134 core + 123 app).
+- Estados, foco, targets (≥ 32 × 28 px lógicos en botones del modal y
+  contextuales) y contraste AA son los implementados y verificados en 0.1.9
+  (§5, §6, §9 y §11); 0.1.10 no añade cambios visuales.
 - Sin goldens de color, sin `matches_hash`/`matches_image`, sin `time::sleep`,
   sin `unsafe`, sin mutar variables de entorno en tests y sin leer `/proc`,
   `$HOME` ni XDG reales (fixtures temporales con `std::env::temp_dir`).
+- 0.1.10 no añade cambios de UI; añade wrappers de fuzz, workspace `fuzz/`,
+  hardening H1–H5 y 1 test nuevo de seguridad
+  (`security_error_summaries_cover_contract`); total 257 (134 core + 123 app).
+  El gate final completo se ejecutó una única vez el 2027-01-01 con 257 tests
+  verdes; el smoke manual de fuzz no modifica la UI.

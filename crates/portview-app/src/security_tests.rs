@@ -517,6 +517,19 @@ fn security_detail_metadata_is_neutralized_in_app() {
         assert_eq!(line, &sanitize(line), "línea sin sanear: {line:?}");
     }
 
+    let row = porttable::view::row_line(app.table(), 0);
+    for banned in ['\x1b', '\x07', '\u{202e}', '\u{2028}', '\u{2029}'] {
+        assert!(!row.contains(banned), "fila sin sanear {banned:?}: {row:?}");
+    }
+    assert!(
+        !row.chars().any(char::is_control),
+        "fila con controles: {row:?}"
+    );
+    assert_eq!(row, sanitize(&row), "fila sin sanear: {row:?}");
+    assert!(row.contains("]52;c;S"), "{row:?}");
+    assert!(row.contains("[31m"), "{row:?}");
+    assert!(row.contains("8080"), "{row:?}");
+
     let name_line = app
         .detail()
         .lines()
@@ -532,4 +545,90 @@ fn security_detail_metadata_is_neutralized_in_app() {
     assert_eq!(app.focus(), crate::view::Focus::Inspector);
     let _ = app.update(key("x"));
     assert!(!app.modal_visible());
+}
+
+#[test]
+fn security_error_summaries_cover_contract() {
+    let cases = [
+        (
+            MonitorError::Domain(Error::Unavailable),
+            false,
+            "monitor no disponible",
+        ),
+        (
+            MonitorError::Domain(Error::Unsupported),
+            false,
+            "sistema no soportado",
+        ),
+        (
+            MonitorError::Unsupported { platform: "macos" },
+            false,
+            "sistema no soportado",
+        ),
+        (
+            MonitorError::Domain(Error::PermissionDenied),
+            false,
+            "permiso denegado sobre los procesos del sistema",
+        ),
+        (
+            MonitorError::Domain(Error::NotFound),
+            false,
+            "no encontrado",
+        ),
+        (
+            MonitorError::Domain(Error::InvalidArgument),
+            false,
+            "argumento inválido",
+        ),
+        (
+            MonitorError::Domain(Error::ProcessProtected),
+            false,
+            "proceso protegido",
+        ),
+        (
+            MonitorError::Domain(Error::ProcessChanged),
+            false,
+            "el proceso cambió; refresca la tabla",
+        ),
+        (
+            MonitorError::Domain(Error::TooLarge),
+            false,
+            "demasiados elementos",
+        ),
+        (MonitorError::Cancelled, true, "tiempo agotado"),
+        (MonitorError::Cancelled, false, "cancelado"),
+    ];
+
+    for (error, timed_out, want) in cases {
+        assert_eq!(
+            porttable::describe_error(&error, timed_out),
+            want,
+            "{error:?} timed_out={timed_out}"
+        );
+    }
+
+    let detail = format!(
+        "\x1b[2J\x07\u{2028}\u{2029}\u{202e}{}\nsegunda línea",
+        "áéíóú".repeat(40)
+    );
+    let signal = MonitorError::Signal {
+        pid: 4242,
+        errno: 22,
+        detail,
+    };
+    let summary = porttable::summarize(&signal.to_string());
+    assert!(!summary.contains('\n'), "{summary:?}");
+    assert!(!summary.chars().any(char::is_control), "{summary:?}");
+    assert!(
+        !summary.contains('\u{2028}') && !summary.contains('\u{2029}'),
+        "{summary:?}"
+    );
+    assert_eq!(summary, sanitize(&summary), "{summary:?}");
+    assert_eq!(
+        summary.chars().count(),
+        porttable::MAX_ERROR_CELLS,
+        "{summary:?}"
+    );
+    assert!(summary.ends_with('…'), "{summary:?}");
+    assert_eq!(porttable::describe_error(&signal, false), summary);
 }

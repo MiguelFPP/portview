@@ -1,0 +1,65 @@
+[package]
+name = "portview-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+portview-core = { path = "../crates/portview-core" }
+
+[[bin]]
+name = "parse_net_file"
+path = "fuzz_targets/parse_net_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_status"
+path = "fuzz_targets/parse_status.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_cmdline"
+path = "fuzz_targets/parse_cmdline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_start_time"
+path = "fuzz_targets/parse_start_time.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_boot_time"
+path = "fuzz_targets/parse_boot_time.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_config_file"
+path = "fuzz_targets/decode_config_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sanitize"
+path = "fuzz_targets/sanitize.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
+resolver = "3"

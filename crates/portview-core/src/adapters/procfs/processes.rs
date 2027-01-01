@@ -17,8 +17,8 @@ use crate::ports::{CancelToken, MonitorError};
 
 // Se consulta la cancelación cada tantas entradas del montaje.
 const CTX_CHECK_EVERY: usize = 64;
-const MAX_STATUS_BYTES: usize = 64 << 10;
-pub(super) const MAX_STAT_BYTES: usize = 8 << 10;
+pub(crate) const MAX_STATUS_BYTES: usize = 64 << 10;
+pub(crate) const MAX_STAT_BYTES: usize = 8 << 10;
 const SOCKET_LINK_PREFIX: &str = "socket:[";
 const SOCKET_LINK_SUFFIX: &str = "]";
 // Campo 22 de /proc/<pid>/stat una vez descartados el pid y el nombre.
@@ -122,17 +122,17 @@ fn collect_inodes(fd_dir: &Path, pid: i32, owners: &mut HashMap<u64, i32>) {
 
 /// Campos de `/proc/<pid>/status` que el snapshot conserva.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct ProcessStats {
-    name: String,
-    ppid: i32,
-    uid: u32,
-    has_uid: bool,
-    rss: u64,
-    threads: u32,
+pub(crate) struct ProcessStats {
+    pub(crate) name: String,
+    pub(crate) ppid: i32,
+    pub(crate) uid: u32,
+    pub(crate) has_uid: bool,
+    pub(crate) rss: u64,
+    pub(crate) threads: u32,
 }
 
 /// Decodifica los campos de `status` que necesita el snapshot.
-fn parse_status(data: &[u8]) -> ProcessStats {
+pub(crate) fn parse_status(data: &[u8]) -> ProcessStats {
     let mut stats = ProcessStats::default();
     let text = String::from_utf8_lossy(data);
 
@@ -176,7 +176,7 @@ fn parse_status(data: &[u8]) -> ProcessStats {
 }
 
 /// Convierte el vector de argumentos separado por NUL en una línea.
-fn parse_cmdline(data: &[u8]) -> String {
+pub(crate) fn parse_cmdline(data: &[u8]) -> String {
     let args: Vec<std::borrow::Cow<'_, str>> = data
         .split(|&byte| byte == 0)
         .filter(|arg| !arg.is_empty())
@@ -190,7 +190,7 @@ fn parse_cmdline(data: &[u8]) -> String {
 ///
 /// El nombre del proceso puede contener espacios y paréntesis, así que los
 /// campos restantes empiezan después del último `)`.
-pub(super) fn parse_start_time(data: &[u8]) -> Option<u64> {
+pub(crate) fn parse_start_time(data: &[u8]) -> Option<u64> {
     let end = data.iter().rposition(|&byte| byte == b')')?;
     let tail = String::from_utf8_lossy(&data[end + 1..]);
     let field = tail.split_whitespace().nth(STAT_START_INDEX)?;
@@ -199,7 +199,7 @@ pub(super) fn parse_start_time(data: &[u8]) -> Option<u64> {
 }
 
 /// Devuelve el `btime` del kernel en segundos Unix.
-fn parse_boot_time(data: &[u8]) -> Option<i64> {
+pub(crate) fn parse_boot_time(data: &[u8]) -> Option<i64> {
     let text = String::from_utf8_lossy(data);
 
     for line in text.split('\n') {

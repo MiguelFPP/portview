@@ -172,7 +172,11 @@ impl ColumnLayout {
     pub fn format_row(&self, item: &Row) -> String {
         let mut out = String::with_capacity(self.total());
         write_cell(&mut out, &item.socket.protocol.to_string(), self.proto);
-        write_endpoint(&mut out, &item.socket.local.to_string(), self.endpoint);
+        write_endpoint(
+            &mut out,
+            &sanitize(&item.socket.local.to_string()),
+            self.endpoint,
+        );
         write_cell(&mut out, &item.socket.state.to_string(), self.state);
         write_cell(&mut out, &item.name(), self.name);
         write_tail(&mut out, &item.rss(), self.rss);
@@ -210,7 +214,7 @@ pub fn layout_for(rows: &[Row], width: usize) -> ColumnLayout {
             .max(rune_len(&item.socket.protocol.to_string()));
         columns.endpoint = columns
             .endpoint
-            .max(rune_len(&item.socket.local.to_string()));
+            .max(rune_len(&sanitize(&item.socket.local.to_string())));
         columns.state = columns.state.max(rune_len(&item.socket.state.to_string()));
         columns.name = columns.name.max(rune_len(&item.name()));
         columns.rss = columns.rss.max(rune_len(&item.rss()));

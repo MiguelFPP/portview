@@ -6,14 +6,14 @@ use crate::domain::{Endpoint, Protocol, Socket, SocketState};
 
 /// Columnas mínimas de una fila de `/proc/net`.
 pub(super) const NET_LINE_FIELDS: usize = 10;
-pub(super) const MAX_NET_TABLE_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_NET_TABLE_BYTES: usize = 4 * 1024 * 1024;
 /// Estados UDP documentados por el kernel: conectado (01) y ligado (07).
 pub(super) const UDP_CONNECTED: u8 = 0x01;
 pub(super) const UDP_BOUND: u8 = 0x07;
 
 /// Decodifica una tabla `/proc/net` saltando la cabecera y las filas malformadas.
 /// Conserva como máximo `limit` sockets y avisa si descartó filas por el tope.
-pub(super) fn parse_net_file(data: &[u8], protocol: Protocol, limit: usize) -> (Vec<Socket>, bool) {
+pub(crate) fn parse_net_file(data: &[u8], protocol: Protocol, limit: usize) -> (Vec<Socket>, bool) {
     let mut sockets = Vec::new();
 
     for raw in data.split(|&byte| byte == b'\n').skip(1) {

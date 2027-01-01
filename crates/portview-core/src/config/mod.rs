@@ -1,6 +1,6 @@
 //! Configuración de `portview`: flags, entorno y archivo JSON opcional.
 
-mod file;
+pub(crate) mod file;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

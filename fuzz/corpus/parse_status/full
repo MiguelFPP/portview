@@ -1,0 +1,7 @@
+Name:	nginx
+State:	S (sleeping)
+Pid:	4242
+PPid:	1
+Uid:	1000	1000	1000	1000
+VmRSS:	  12864 kB
+Threads:	9
