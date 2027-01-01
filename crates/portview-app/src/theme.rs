@@ -381,6 +381,20 @@ impl Default for Tokens {
     }
 }
 
+/// Tema de Iced equivalente a la paleta propia, sin alterar los tokens exactos.
+pub fn iced_theme(theme: Theme) -> iced::Theme {
+    let palette = iced::theme::Palette {
+        background: theme.canvas,
+        text: theme.foreground,
+        primary: theme.accent,
+        success: theme.green,
+        // La paleta propia no define amarillo; el acento es el realce más cercano.
+        warning: theme.accent,
+        danger: theme.red,
+    };
+    iced::Theme::custom(theme.description, palette)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

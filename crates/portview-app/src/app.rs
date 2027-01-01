@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use iced::{Element, Size, Subscription, Task, keyboard, time, window};
 use portview_core::config::{Config, ConfigError};
+use portview_core::domain::Signal;
 use portview_core::keymap::{Action, Registry, Scope as KeyScope};
 use portview_core::ports::MonitorService;
 
@@ -101,6 +102,30 @@ pub struct WheelInput {
     pub direction: WheelDirection,
 }
 
+/// Foco del botón activo en el modal de confirmación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModalFocus {
+    #[default]
+    Cancel,
+    Confirm,
+}
+
+impl ModalFocus {
+    fn toggled(self) -> Self {
+        match self {
+            Self::Cancel => Self::Confirm,
+            Self::Confirm => Self::Cancel,
+        }
+    }
+}
+
+/// Señal pendiente de confirmar en el modal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSignal {
+    pub prompt: porttable::SignalPrompt,
+    pub focus: ModalFocus,
+}
+
 /// Mensajes de la aplicación.
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -114,6 +139,11 @@ pub enum Message {
     Inspector(inspector::Message),
     Snapshot(porttable::SnapshotOutcome),
     Action(porttable::ActionOutcome),
+    SignalRequest(Signal),
+    ModalCancel,
+    ModalConfirm,
+    ModalFocusNext,
+    ModalFocusPrev,
     ToastExpired(u64),
     LayoutSaved(Result<(), ConfigError>),
     Noop,
@@ -153,6 +183,7 @@ pub struct App {
     toast: String,
     toast_seq: u64,
     last_err: Option<String>,
+    pending_signal: Option<PendingSignal>,
 }
 
 impl App {
@@ -199,6 +230,7 @@ impl App {
             toast: String::new(),
             toast_seq: 0,
             last_err: None,
+            pending_signal: None,
         };
         app.table.set_scope(app.tab.scope());
         app.resize();
@@ -220,6 +252,21 @@ impl App {
 
     pub fn config_visible(&self) -> bool {
         self.config_open
+    }
+
+    pub fn modal_visible(&self) -> bool {
+        self.pending_signal.is_some()
+    }
+
+    pub fn pending_signal(&self) -> Option<&PendingSignal> {
+        self.pending_signal.as_ref()
+    }
+
+    pub fn modal_focus(&self) -> ModalFocus {
+        self.pending_signal
+            .as_ref()
+            .map(|pending| pending.focus)
+            .unwrap_or_default()
     }
 
     pub fn inspector_collapsed(&self) -> bool {
@@ -454,6 +501,18 @@ impl App {
                 let table_effects = self.table.apply_action(outcome);
                 effects.extend(table_effects.into_iter().map(Effect::Table));
             }
+            Message::SignalRequest(signal) => {
+                self.request_signal(signal);
+            }
+            Message::ModalCancel => {
+                self.pending_signal = None;
+            }
+            Message::ModalConfirm => {
+                effects.extend(self.confirm_signal());
+            }
+            Message::ModalFocusNext | Message::ModalFocusPrev => {
+                self.toggle_modal_focus();
+            }
             Message::ToastExpired(seq) => {
                 if seq == self.toast_seq {
                     self.toast.clear();
@@ -507,6 +566,9 @@ impl App {
         if key == "ctrl+c" {
             return vec![Effect::Quit];
         }
+        if self.pending_signal.is_some() {
+            return self.handle_modal_key(key);
+        }
         if self.help {
             let action = self.keys.match_key(KeyScope::Root, key);
             if action == Some(Action::Quit) {
@@ -552,7 +614,75 @@ impl App {
         self.forward_key(key)
     }
 
+    fn handle_modal_key(&mut self, key: &str) -> Vec<Effect> {
+        match key {
+            "esc" => self.pending_signal = None,
+            "enter" => match self.modal_focus() {
+                ModalFocus::Cancel => self.pending_signal = None,
+                ModalFocus::Confirm => return self.confirm_signal(),
+            },
+            "tab" | "shift+tab" | "left" | "right" => self.toggle_modal_focus(),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn toggle_modal_focus(&mut self) {
+        if let Some(pending) = self.pending_signal.as_mut() {
+            pending.focus = pending.focus.toggled();
+        }
+    }
+
+    pub fn request_signal(&mut self, signal: Signal) {
+        if self.help || self.config_open || self.pending_signal.is_some() {
+            return;
+        }
+        if self.table.captures_input() {
+            self.table.close_filter(false);
+        }
+        if let Some(prompt) = self.table.prepare_signal(signal) {
+            self.cancel_drag();
+            self.pending_signal = Some(PendingSignal {
+                prompt,
+                focus: ModalFocus::Cancel,
+            });
+        }
+    }
+
+    pub fn confirm_signal(&mut self) -> Vec<Effect> {
+        let Some(pending) = self.pending_signal.take() else {
+            return Vec::new();
+        };
+        let prompt = pending.prompt;
+        let Some(current) = self.table.prepare_signal(prompt.signal) else {
+            self.table.report_process_changed();
+            return Vec::new();
+        };
+        if current.target != prompt.target || current.socket_id != prompt.socket_id {
+            self.table.report_process_changed();
+            return Vec::new();
+        }
+        self.table
+            .start_action(prompt.signal)
+            .into_iter()
+            .map(Effect::Table)
+            .collect()
+    }
+
     fn forward_key(&mut self, key: &str) -> Vec<Effect> {
+        if self.focus == Focus::Table {
+            match self.keys.match_key(KeyScope::Ports, key) {
+                Some(Action::PortsKill) => {
+                    self.request_signal(Signal::Kill);
+                    return Vec::new();
+                }
+                Some(Action::PortsTerm) => {
+                    self.request_signal(Signal::Term);
+                    return Vec::new();
+                }
+                _ => {}
+            }
+        }
         if self.focus == Focus::Inspector && !self.collapsed {
             self.detail.handle_key(key);
             Vec::new()
@@ -563,7 +693,7 @@ impl App {
     }
 
     pub fn handle_click(&mut self, x: usize, y: usize, button: MouseButton) -> Vec<Effect> {
-        if self.help || self.config_open {
+        if self.help || self.config_open || self.pending_signal.is_some() {
             return Vec::new();
         }
         let splitter = self.geometry.on_splitter(x, y);
@@ -592,7 +722,7 @@ impl App {
     }
 
     pub fn handle_motion(&mut self, x: usize) {
-        if !self.dragging {
+        if !self.dragging || self.pending_signal.is_some() {
             return;
         }
         if self.collapsed {
@@ -615,7 +745,7 @@ impl App {
     }
 
     pub fn handle_release(&mut self) -> Vec<Effect> {
-        if !self.dragging {
+        if !self.dragging || self.pending_signal.is_some() {
             return Vec::new();
         }
         self.dragging = false;
@@ -632,7 +762,7 @@ impl App {
     }
 
     pub fn handle_wheel(&mut self, input: WheelInput) {
-        if self.help || self.config_open {
+        if self.help || self.config_open || self.pending_signal.is_some() {
             return;
         }
         let Some(panel) = self.geometry.panel_at(input.x, input.y) else {

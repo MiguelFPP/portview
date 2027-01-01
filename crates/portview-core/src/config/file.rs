@@ -252,7 +252,17 @@ fn create_temp_file(dir: &Path) -> Result<(File, PathBuf), ConfigError> {
         }
 
         match options.open(&tmp) {
-            Ok(file) => return Ok((file, tmp)),
+            Ok(file) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Err(error) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
+                        let _ = fs::remove_file(&tmp);
+                        return Err(ConfigError::File(format!("{}: {error}", tmp.display())));
+                    }
+                }
+                return Ok((file, tmp));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(ConfigError::File(format!("{}: {error}", tmp.display()))),
         }
@@ -552,10 +562,14 @@ mod tests {
         let null_key = dir.path().join("nullkey.json");
         let number_key = dir.path().join("numberkey.json");
         let mixed_key = dir.path().join("mixedkey.json");
+        let null_root = dir.path().join("null_root.json");
+        let duplicate_key = dir.path().join("duplicate_key.json");
         let big = dir.path().join("big.json");
         write_config_file(&invalid, r#"{"theme":"#);
         write_config_file(&unknown, r#"{"nope":true}"#);
         write_config_file(&extra, r#"{"theme":"a"}{"theme":"b"}"#);
+        write_config_file(&null_root, "null");
+        write_config_file(&duplicate_key, r#"{"theme":"a","theme":"b"}"#);
         write_config_file(&null_key, r#"{"keys":{"quit":null}}"#);
         write_config_file(&number_key, r#"{"keys":{"quit":1}}"#);
         write_config_file(&mixed_key, r#"{"keys":{"quit":["q",1]}}"#);
@@ -585,6 +599,8 @@ mod tests {
             ("invalid json", invalid, true, Wanted::Format),
             ("unknown field", unknown, true, Wanted::Format),
             ("extra data", extra, true, Wanted::Format),
+            ("null root", null_root, true, Wanted::Format),
+            ("duplicate key", duplicate_key, true, Wanted::Format),
             ("null key value", null_key, true, Wanted::Format),
             ("number key value", number_key, true, Wanted::Format),
             ("mixed list key value", mixed_key, true, Wanted::Format),

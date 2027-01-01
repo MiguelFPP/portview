@@ -8,13 +8,13 @@
 use std::fmt;
 
 use iced::font::Weight;
-use iced::widget::{Column, container, mouse_area, opaque, row, space, stack, text};
+use iced::widget::{Column, button, container, mouse_area, opaque, row, space, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Fill, Font, Length, Shadow};
 use portview_core::domain::Counts;
 use portview_core::keymap::{Action, Registry, Scope};
 use portview_core::textsafe::sanitize;
 
-use crate::app::{App, Message as AppMessage, MouseInput, WheelInput};
+use crate::app::{App, Message as AppMessage, ModalFocus, MouseInput, PendingSignal, WheelInput};
 use crate::components::WheelDirection;
 use crate::theme::Tokens;
 
@@ -44,6 +44,9 @@ pub const COLUMN_HEADERS: [&str; 5] = ["PROTO", "ENDPOINT", "ESTADO", "PROCESO",
 pub const SELECTION_MARKER: &str = "▏";
 pub const DETAIL_TITLE: &str = "detalle · socket";
 pub const DETAIL_PLACEHOLDER: &str = "selecciona un puerto";
+pub const MODAL_TITLE: &str = "confirmar señal";
+pub const MODAL_WARNING: &str = "esta acción no se puede deshacer";
+pub const MODAL_CANCEL_LABEL: &str = "cancelar";
 pub const TOAST_PREFIX: &str = "aviso: ";
 pub const STATUS_SEPARATOR: &str = " · ";
 pub const MIN_STATUS_SUMMARY: usize = 24;
@@ -1560,10 +1563,11 @@ fn app_body(app: &App, tokens: &Tokens, geometry: &Geometry) -> Element<'static,
     let divider =
         mouse_area(divider).on_press(AppMessage::Mouse(MouseInput::press(rect.x, rect.y)));
 
-    let detail_inner = crate::components::inspector::view::view(
+    let detail_inner = crate::components::inspector::view::view_with_actions(
         app.detail(),
         tokens,
         app.focus() == Focus::Inspector,
+        app.table().has_selection() && !app.table().writing(),
     );
     let inspector_rect = geometry.inspector_rect;
     let detail = container(mouse_area(detail_inner).on_scroll(move |delta| {
@@ -1655,9 +1659,123 @@ fn app_modal_stack(
                 .center_y(Fill)
                 .style(boxed(None, None, None, 0.0)),
         )
-        .on_press(AppMessage::Noop),
+        .on_press(AppMessage::Noop)
+        .on_scroll(|_| AppMessage::Noop),
     );
     stack![base, layer].width(Fill).height(Fill).into()
+}
+
+fn modal_button_style(
+    tokens: Tokens,
+    focused: bool,
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style + 'static {
+    move |_, status| {
+        let t = tokens.theme;
+        let modal_bg = t.modal;
+        let accent = tokens.readable(t.accent, modal_bg);
+        let foreground = tokens.readable(t.foreground, modal_bg);
+        let on_selection = tokens.readable(t.foreground, t.selection);
+        let muted = tokens.readable(t.muted, modal_bg);
+        let (bg, fg, border, width) = match status {
+            button::Status::Disabled => (modal_bg, muted, muted, 1.0),
+            button::Status::Hovered | button::Status::Pressed => {
+                (t.selection, on_selection, accent, 2.0)
+            }
+            button::Status::Active if focused => (t.selection, on_selection, accent, 2.0),
+            button::Status::Active => (modal_bg, foreground, muted, 1.0),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: fg,
+            border: Border::default().color(border).width(width).rounded(8.0),
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+fn modal_button(
+    label: String,
+    message: AppMessage,
+    focused: bool,
+    tokens: &Tokens,
+) -> Element<'static, AppMessage> {
+    let foreground = if focused {
+        tokens.readable(tokens.theme.foreground, tokens.theme.selection)
+    } else {
+        tokens.readable(tokens.theme.foreground, tokens.theme.modal)
+    };
+    button(ui_line(label, foreground, 13.0, true, false))
+        .padding([8, 14])
+        .style(modal_button_style(tokens.clone(), focused))
+        .on_press(message)
+        .into()
+}
+
+fn modal_field(
+    label: &'static str,
+    value: String,
+    label_color: Color,
+    value_color: Color,
+) -> Element<'static, AppMessage> {
+    row![
+        ui_line(label, label_color, 13.0, false, false),
+        ui_line(value, value_color, 13.0, false, true),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Modal de confirmación de `SIGKILL`/`SIGTERM` con revalidación al confirmar.
+pub fn signal_modal(
+    base: Element<'static, AppMessage>,
+    pending: &PendingSignal,
+    focus: ModalFocus,
+    tokens: &Tokens,
+) -> Element<'static, AppMessage> {
+    let t = tokens.theme;
+    let modal_bg = t.modal;
+    let title_color = tokens.readable(t.accent, modal_bg);
+    let label_color = tokens.readable(t.muted, modal_bg);
+    let text_color = tokens.readable(t.foreground, modal_bg);
+    let warning_color = tokens.readable(t.red, modal_bg);
+    let prompt = &pending.prompt;
+    let signal_text = crate::components::porttable::signal_label(prompt.signal);
+    let process_text = format!("{} (pid {})", sanitize(&prompt.name), prompt.pid);
+    let socket_text = sanitize(&prompt.socket_text);
+
+    let mut content: Column<'static, AppMessage> = Column::new().spacing(10);
+    content = content
+        .push(ui_line(MODAL_TITLE, title_color, 18.0, true, false))
+        .push(modal_field(
+            "señal",
+            signal_text.to_string(),
+            label_color,
+            text_color,
+        ))
+        .push(modal_field(
+            "proceso",
+            process_text,
+            label_color,
+            text_color,
+        ))
+        .push(modal_field("socket", socket_text, label_color, text_color))
+        .push(ui_line(MODAL_WARNING, warning_color, 13.0, true, false));
+    let cancel = modal_button(
+        MODAL_CANCEL_LABEL.to_string(),
+        AppMessage::ModalCancel,
+        focus == ModalFocus::Cancel,
+        tokens,
+    );
+    let confirm = modal_button(
+        format!("confirmar {signal_text}"),
+        AppMessage::ModalConfirm,
+        focus == ModalFocus::Confirm,
+        tokens,
+    );
+    content = content.push(row![cancel, confirm].spacing(12).align_y(Alignment::Center));
+    app_modal_stack(base, content, tokens)
 }
 
 fn app_help_overlay(
@@ -1778,6 +1896,9 @@ pub fn app_view(app: &App) -> Element<'static, AppMessage> {
         element = app_config_overlay(element, app, &tokens);
     } else if !app.toast().is_empty() {
         element = app_toast_overlay(element, app.toast(), &tokens);
+    }
+    if let Some(pending) = app.pending_signal() {
+        element = signal_modal(element, pending, app.modal_focus(), &tokens);
     }
 
     element

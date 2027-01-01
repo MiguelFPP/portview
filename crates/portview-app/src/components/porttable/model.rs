@@ -172,7 +172,11 @@ impl ColumnLayout {
     pub fn format_row(&self, item: &Row) -> String {
         let mut out = String::with_capacity(self.total());
         write_cell(&mut out, &item.socket.protocol.to_string(), self.proto);
-        write_endpoint(&mut out, &item.socket.local.to_string(), self.endpoint);
+        write_endpoint(
+            &mut out,
+            &sanitize(&item.socket.local.to_string()),
+            self.endpoint,
+        );
         write_cell(&mut out, &item.socket.state.to_string(), self.state);
         write_cell(&mut out, &item.name(), self.name);
         write_tail(&mut out, &item.rss(), self.rss);
@@ -210,7 +214,7 @@ pub fn layout_for(rows: &[Row], width: usize) -> ColumnLayout {
             .max(rune_len(&item.socket.protocol.to_string()));
         columns.endpoint = columns
             .endpoint
-            .max(rune_len(&item.socket.local.to_string()));
+            .max(rune_len(&sanitize(&item.socket.local.to_string())));
         columns.state = columns.state.max(rune_len(&item.socket.state.to_string()));
         columns.name = columns.name.max(rune_len(&item.name()));
         columns.rss = columns.rss.max(rune_len(&item.rss()));
@@ -470,6 +474,25 @@ pub fn notice_of(pid: i32, name: &str, signal: Signal) -> String {
     format!("{prefix}{} (pid {pid})", sanitize(name))
 }
 
+/// Nombre visible de la señal para el modal y los botones contextuales.
+pub fn signal_label(signal: Signal) -> &'static str {
+    match signal {
+        Signal::Kill => "SIGKILL",
+        Signal::Term => "SIGTERM",
+    }
+}
+
+/// Datos revalidados de la señal que el modal muestra al usuario.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignalPrompt {
+    pub socket_id: String,
+    pub target: ProcessRef,
+    pub pid: i32,
+    pub name: String,
+    pub signal: Signal,
+    pub socket_text: String,
+}
+
 /// Estado del campo de filtro editable.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterInput {
@@ -706,6 +729,10 @@ impl Model {
         self.writing
     }
 
+    pub fn has_selection(&self) -> bool {
+        self.has_selection
+    }
+
     pub fn captures_input(&self) -> bool {
         self.editing
     }
@@ -820,6 +847,13 @@ impl Model {
         self.action_err
             .as_ref()
             .map(|err| describe_error(err, self.action_err_timed_out))
+    }
+
+    /// Marca la señal como rechazada porque la identidad del proceso cambió.
+    pub fn report_process_changed(&mut self) {
+        self.notice.clear();
+        self.action_err = Some(MonitorError::Domain(Error::ProcessChanged));
+        self.action_err_timed_out = false;
     }
 
     /// Coloca la tabla en la ventana y recalcula la ventana visible.

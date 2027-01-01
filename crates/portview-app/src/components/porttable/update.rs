@@ -4,9 +4,11 @@ use iced::{Subscription, time};
 use portview_core::domain::{ProcessRef, Signal, Snapshot};
 use portview_core::keymap::{Action, Scope as KeyScope};
 use portview_core::ports::MonitorError;
+use portview_core::textsafe::sanitize;
 
 use super::model::{
-    Model, NOTICE_NO_PROCESS, NOTICE_PROTECTED, NOTICE_UNVERIFIED, WHEEL_STEP, notice_of,
+    Model, NOTICE_NO_PROCESS, NOTICE_PROTECTED, NOTICE_UNVERIFIED, Row, SignalPrompt, WHEEL_STEP,
+    notice_of,
 };
 use crate::components::WheelDirection;
 
@@ -329,27 +331,48 @@ impl Model {
         self.sync_selection();
     }
 
-    pub fn start_action(&mut self, signal: Signal) -> Vec<Effect> {
+    fn signal_row(&mut self) -> Option<Row> {
         if self.writing || !self.has_selection {
-            return Vec::new();
+            return None;
         }
-        let Some(item) = self.rows.get(self.cursor).cloned() else {
-            return Vec::new();
-        };
+        let item = self.rows.get(self.cursor).cloned()?;
         if !item.attributed() {
             self.notice = NOTICE_NO_PROCESS.to_string();
-            return Vec::new();
+            return None;
         }
         let pid = item.socket.pid;
         let self_pid = std::process::id() as i32;
         if pid <= 1 || pid == self_pid {
             self.notice = NOTICE_PROTECTED.to_string();
-            return Vec::new();
+            return None;
         }
         if !item.killable() {
             self.notice = NOTICE_UNVERIFIED.to_string();
-            return Vec::new();
+            return None;
         }
+        Some(item)
+    }
+
+    pub fn prepare_signal(&mut self, signal: Signal) -> Option<SignalPrompt> {
+        let item = self.signal_row()?;
+        let socket_text = sanitize(&format!(
+            "{} · {} · {}",
+            item.socket.protocol, item.socket.local, item.socket.state
+        ));
+        Some(SignalPrompt {
+            socket_id: item.socket.id(),
+            target: item.process.process_ref(),
+            pid: item.socket.pid,
+            name: item.name(),
+            signal,
+            socket_text,
+        })
+    }
+
+    pub fn start_action(&mut self, signal: Signal) -> Vec<Effect> {
+        let Some(item) = self.signal_row() else {
+            return Vec::new();
+        };
         let target = item.process.process_ref();
         let name = item.name();
         self.action_seq = self.action_seq.wrapping_add(1);

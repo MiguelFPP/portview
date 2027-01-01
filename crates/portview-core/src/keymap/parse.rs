@@ -67,8 +67,7 @@ pub fn canonical_key(raw: &str) -> String {
     }
 
     if let Some((modifier, rune)) = split_modified_rune(trimmed) {
-        let lowered: String = rune.to_lowercase().collect();
-        return format!("{modifier}{lowered}");
+        return format!("{modifier}{}", simple_lowercase(rune));
     }
 
     // Las flechas con shift se normalizan antes del fallback genérico.
@@ -170,6 +169,11 @@ fn split_modified_rune(raw: &str) -> Option<(&'static str, char)> {
     }
 
     None
+}
+
+/// Mapeo simple de una runa (`unicode.ToLower` de Go): sin expansiones multiruna.
+fn simple_lowercase(rune: char) -> char {
+    rune.to_lowercase().next().unwrap_or(rune)
 }
 
 fn is_named_key(key: &str) -> bool {
