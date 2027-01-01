@@ -15,12 +15,14 @@ siendo `docs/parity-contract.md`; aquí se concreta su presentación en Iced.
   polling, eventos ni señales: `main.rs` sigue siendo el stub `portview 0.1.0`.
   La shell no lee `/proc` ni datos del host; los estados y el detalle se
   alimentan con valores estáticos de prueba.
-- **0.1.8:** modelo raíz (`app.rs`), adaptador de eventos Iced → keymap,
-  suscripciones de tiempo y tamaño de ventana; sigue sin composition root real
-  de ventana.
-- **0.1.9:** composition root, ventana Iced, componentes `porttable` e
-  `inspector` con datos reales, CLI, `main.rs` y **modal de confirmación de
-  señales** (requisito final; ver §11).
+- **0.1.8 (implementado en `app.rs`, `app/{keymap,tasks}.rs`,
+  `components/{porttable,inspector}` y la shell dinámica de `view.rs`):**
+  modelo raíz MVU con efectos puros, adaptador de teclado Iced, tareas con
+  watchdog `CancelToken`, tabla y detalle con monitor falso en tests, ratón,
+  overlays, toasts y persistencia del layout; sigue sin composition root real
+  ni monitor `/proc`.
+- **0.1.9:** composition root, ventana Iced con monitor real, CLI, `main.rs` y
+  **modal de confirmación de señales** (requisito final; ver §11).
 
 En 0.1.7/0.1.8 no se abre ninguna ventana ni se ejecuta `iced::application()`
 ni `iced::run()`. Los tests headless usan

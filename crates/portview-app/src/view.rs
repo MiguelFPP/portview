@@ -14,6 +14,8 @@ use portview_core::domain::Counts;
 use portview_core::keymap::{Action, Registry, Scope};
 use portview_core::textsafe::sanitize;
 
+use crate::app::{App, Message as AppMessage, MouseInput, WheelInput};
+use crate::components::WheelDirection;
 use crate::theme::Tokens;
 
 pub const TITLE_LABEL: &str = "portview — monitor de puertos";
@@ -73,6 +75,15 @@ impl Tab {
             Tab::Listen => "1 Listen",
             Tab::Connected => "2 Conectadas",
             Tab::All => "3 Todas",
+        }
+    }
+
+    /// Scope de la tabla que filtra esta pestaña.
+    pub fn scope(self) -> portview_core::domain::Scope {
+        match self {
+            Tab::Listen => portview_core::domain::Scope::Listen,
+            Tab::Connected => portview_core::domain::Scope::Connected,
+            Tab::All => portview_core::domain::Scope::All,
         }
     }
 }
@@ -1373,6 +1384,403 @@ pub fn toast_overlay(
         .padding(16);
 
     stack![base, layer].width(Fill).height(Fill).into()
+}
+
+fn ui_line(
+    content: impl Into<String>,
+    color: Color,
+    size: f32,
+    bold: bool,
+    mono: bool,
+) -> Element<'static, AppMessage> {
+    let mut font = if mono {
+        Font::MONOSPACE
+    } else {
+        Font::default()
+    };
+    if bold {
+        font = Font {
+            weight: Weight::Bold,
+            ..font
+        };
+    }
+    text(content.into())
+        .size(size)
+        .font(font)
+        .color(color)
+        .into()
+}
+
+fn wheel_direction(delta: iced::mouse::ScrollDelta) -> WheelDirection {
+    use iced::mouse::ScrollDelta;
+    let y = match delta {
+        ScrollDelta::Lines { y, .. } | ScrollDelta::Pixels { y, .. } => y,
+    };
+    if y > 0.0 {
+        WheelDirection::Down
+    } else {
+        WheelDirection::Up
+    }
+}
+
+fn app_title_bar(tokens: &Tokens, version: &str) -> Element<'static, AppMessage> {
+    let t = tokens.theme;
+    let title_color = tokens.readable(t.accent, t.header);
+    let version_color = tokens.readable(t.muted, t.selection);
+    let version = title_version(version);
+
+    let mut bar = row![ui_line(TITLE_LABEL, title_color, 18.0, true, false)]
+        .width(Fill)
+        .align_y(Alignment::Center);
+
+    if !version.is_empty() {
+        bar = bar.push(space().width(Fill));
+        bar = bar.push(
+            container(ui_line(version, version_color, 12.0, false, true))
+                .padding([4, 10])
+                .style(boxed(
+                    None,
+                    Some(t.selection),
+                    Some(tokens.readable(t.muted, t.selection)),
+                    6.0,
+                )),
+        );
+    }
+
+    container(bar)
+        .width(Fill)
+        .height(44)
+        .padding([0, 16])
+        .align_y(Alignment::Center)
+        .style(boxed(None, Some(t.header), None, 0.0))
+        .into()
+}
+
+fn app_tab_bar(app: &App, tokens: &Tokens, geometry: &Geometry) -> Element<'static, AppMessage> {
+    let t = tokens.theme;
+    let header = t.header;
+    let inactive = tokens.readable(t.muted, header);
+    let separator_color = tokens.readable(t.muted, header);
+
+    let mut tabs = row![].spacing(2).align_y(Alignment::Center);
+    for tab in Tab::ALL {
+        if tab.index() > 0 {
+            tabs = tabs.push(ui_line(TAB_SEPARATOR, separator_color, 14.0, false, false));
+        }
+        let active = tab == app.tab();
+        let (bg, fg, border) = if active {
+            let bg = t.selection;
+            let fg = tokens.readable(t.accent, bg);
+            (bg, fg, Some(tokens.readable(t.accent, bg)))
+        } else {
+            (header, inactive, None)
+        };
+        let label = container(ui_line(tab.label(), fg, 13.0, active, false))
+            .padding([7, 14])
+            .style(boxed(None, Some(bg), border, 8.0));
+        let rect = geometry.tab_rects[tab.index()];
+        let clickable =
+            mouse_area(label).on_press(AppMessage::Mouse(MouseInput::press(rect.x, rect.y)));
+        tabs = tabs.push(clickable);
+    }
+
+    let controls = row![
+        mouse_area(ui_line("? ayuda", inactive, 12.0, false, false))
+            .on_press(AppMessage::Key(crate::app::KeyInput::new("?"))),
+        mouse_area(ui_line(", config", inactive, 12.0, false, false))
+            .on_press(AppMessage::Key(crate::app::KeyInput::new(","))),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+
+    let mut bar = row![tabs, space().width(Fill), controls]
+        .width(Fill)
+        .align_y(Alignment::Center);
+
+    if !geometry.collapse_rect.is_empty() {
+        let rect = geometry.collapse_rect;
+        let collapse = container(ui_line(
+            geometry.collapse_label(),
+            inactive,
+            12.0,
+            true,
+            true,
+        ))
+        .padding([7, 9])
+        .style(boxed(None, Some(header), None, 6.0));
+        bar = bar.push(
+            mouse_area(collapse).on_press(AppMessage::Mouse(MouseInput::press(rect.x, rect.y))),
+        );
+    }
+
+    container(bar)
+        .width(Fill)
+        .height(44)
+        .padding([0, 16])
+        .align_y(Alignment::Center)
+        .style(boxed(None, Some(header), None, 0.0))
+        .into()
+}
+
+fn drag_layer(logical_width: usize) -> Element<'static, AppMessage> {
+    iced::widget::responsive(move |size: iced::Size| {
+        let width = size.width.max(1.0);
+        let layer = mouse_area(container(space()).width(Fill).height(Fill))
+            .on_press(AppMessage::Noop)
+            .on_move(move |point: iced::Point| {
+                let cell = ((point.x.max(0.0) / width) * logical_width as f32).floor() as usize;
+                AppMessage::Mouse(MouseInput::motion(cell.min(logical_width), 0))
+            })
+            .on_release(AppMessage::Mouse(MouseInput::release()));
+        container(layer).width(Fill).height(Fill).into()
+    })
+    .into()
+}
+
+fn app_body(app: &App, tokens: &Tokens, geometry: &Geometry) -> Element<'static, AppMessage> {
+    let table =
+        crate::components::porttable::view::view(app.table(), tokens, app.focus() == Focus::Table);
+    if !geometry.split {
+        return container(table).width(Fill).height(Fill).into();
+    }
+
+    let t = tokens.theme;
+    let divider_color = if app.dragging() {
+        tokens.readable(t.accent, t.canvas)
+    } else {
+        tokens.readable(t.divider, t.canvas)
+    };
+    let rect = geometry.splitter_rect;
+    let divider = container(ui_line(DIVIDER_GLYPH, divider_color, 16.0, false, false))
+        .width(8)
+        .height(Fill)
+        .center_x(8)
+        .center_y(Fill)
+        .id("splitter");
+    let divider =
+        mouse_area(divider).on_press(AppMessage::Mouse(MouseInput::press(rect.x, rect.y)));
+
+    let detail_inner = crate::components::inspector::view::view(
+        app.detail(),
+        tokens,
+        app.focus() == Focus::Inspector,
+    );
+    let inspector_rect = geometry.inspector_rect;
+    let detail = container(mouse_area(detail_inner).on_scroll(move |delta| {
+        AppMessage::Wheel(WheelInput {
+            x: inspector_rect.x,
+            y: inspector_rect.y,
+            direction: wheel_direction(delta),
+        })
+    }))
+    .width(Fill)
+    .height(Fill);
+
+    let table_weight = geometry.table_content_width.max(1) as u16;
+    let detail_weight = geometry.inspector_rect.width.max(1) as u16;
+
+    row![
+        container(table)
+            .width(Length::FillPortion(table_weight))
+            .height(Fill),
+        divider,
+        detail.width(Length::FillPortion(detail_weight)),
+    ]
+    .width(Fill)
+    .height(Fill)
+    .into()
+}
+
+fn app_status_bar(app: &App, tokens: &Tokens) -> Element<'static, AppMessage> {
+    let t = tokens.theme;
+    let header = t.header;
+    let module_color = tokens.readable(t.accent, header);
+    let text_color = tokens.readable(t.muted, header);
+    let hint_color = tokens.readable(t.green, header);
+
+    let mut left = row![].spacing(8).align_y(Alignment::Center);
+    if app.spinner_visible() {
+        left = left.push(ui_line(
+            app.spinner_frame().to_string(),
+            tokens.readable(t.accent, header),
+            13.0,
+            false,
+            false,
+        ));
+    }
+    left = left
+        .push(ui_line(MODULE_LABEL, module_color, 12.0, true, false))
+        .push(ui_line(app.status_summary(), text_color, 12.0, false, true));
+
+    let mut right = row![].align_y(Alignment::Center);
+    if let Some(hints) = app.status_hints_text() {
+        right = right.push(ui_line(hints, hint_color, 12.0, false, false));
+    }
+
+    container(
+        row![left, space().width(Fill), right]
+            .width(Fill)
+            .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .height(34)
+    .padding([0, 16])
+    .align_y(Alignment::Center)
+    .style(boxed(None, Some(header), None, 0.0))
+    .into()
+}
+
+fn app_modal_stack(
+    base: Element<'static, AppMessage>,
+    content: Column<'static, AppMessage>,
+    tokens: &Tokens,
+) -> Element<'static, AppMessage> {
+    let t = tokens.theme;
+    let modal_bg = t.modal;
+    let fg = tokens.readable(t.foreground, modal_bg);
+    let accent = tokens.readable(t.accent, modal_bg);
+
+    let dialog = container(content).padding(24).max_width(640).style(boxed(
+        Some(fg),
+        Some(modal_bg),
+        Some(accent),
+        12.0,
+    ));
+    let layer = opaque(
+        mouse_area(
+            container(dialog)
+                .width(Fill)
+                .height(Fill)
+                .center_x(Fill)
+                .center_y(Fill)
+                .style(boxed(None, None, None, 0.0)),
+        )
+        .on_press(AppMessage::Noop),
+    );
+    stack![base, layer].width(Fill).height(Fill).into()
+}
+
+fn app_help_overlay(
+    base: Element<'static, AppMessage>,
+    keys: &Registry,
+    tokens: &Tokens,
+) -> Element<'static, AppMessage> {
+    let t = tokens.theme;
+    let modal_bg = t.modal;
+    let title_color = tokens.readable(t.accent, modal_bg);
+    let text_color = tokens.readable(t.foreground, modal_bg);
+
+    let mut content: Column<'static, AppMessage> = Column::new().spacing(4);
+    for (index, entry) in help_lines(keys).into_iter().enumerate() {
+        if index == 0 {
+            content = content.push(ui_line(entry, title_color, 18.0, true, false));
+        } else if entry.is_empty() {
+            content = content.push(space().height(8));
+        } else {
+            content = content.push(ui_line(entry, text_color, 13.0, false, true));
+        }
+    }
+    app_modal_stack(base, content, tokens)
+}
+
+fn app_config_overlay(
+    base: Element<'static, AppMessage>,
+    app: &App,
+    tokens: &Tokens,
+) -> Element<'static, AppMessage> {
+    let t = tokens.theme;
+    let modal_bg = t.modal;
+    let title_color = tokens.readable(t.accent, modal_bg);
+    let text_color = tokens.readable(t.foreground, modal_bg);
+    let hint_color = tokens.readable(t.muted, modal_bg);
+
+    let mut content: Column<'static, AppMessage> = Column::new().spacing(4);
+    for (index, entry) in config_lines(&app.config_summary(), app.keys())
+        .into_iter()
+        .enumerate()
+    {
+        if index == 0 {
+            content = content.push(ui_line(entry, title_color, 18.0, true, false));
+        } else if entry.is_empty() {
+            content = content.push(space().height(8));
+        } else if entry.starts_with("  ") {
+            content = content.push(ui_line(entry, text_color, 13.0, false, true));
+        } else if entry.starts_with("sin overrides")
+            || entry.starts_with("edita ")
+            || entry.ends_with("cerrar")
+        {
+            content = content.push(ui_line(entry, hint_color, 13.0, false, false));
+        } else {
+            content = content.push(ui_line(entry, text_color, 13.0, false, false));
+        }
+    }
+    app_modal_stack(base, content, tokens)
+}
+
+fn app_toast_overlay(
+    base: Element<'static, AppMessage>,
+    message: &str,
+    tokens: &Tokens,
+) -> Element<'static, AppMessage> {
+    let t = tokens.theme;
+    let modal_bg = t.modal;
+    let fg = tokens.readable(t.foreground, modal_bg);
+    let green = tokens.readable(t.green, modal_bg);
+
+    let toast = container(
+        row![
+            ui_line("✓", green, 14.0, true, false),
+            ui_line(message.to_string(), fg, 13.0, false, false),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 14])
+    .style(boxed(Some(fg), Some(modal_bg), Some(green), 10.0));
+
+    let layer = container(toast)
+        .align_right(Fill)
+        .align_bottom(Fill)
+        .padding(16);
+    stack![base, layer].width(Fill).height(Fill).into()
+}
+
+/// Vista dinámica del shell completo.
+pub fn app_view(app: &App) -> Element<'static, AppMessage> {
+    let theme = app.theme();
+    let tokens = Tokens::apply(theme);
+    let geometry = app.geometry();
+
+    let content = Column::new()
+        .width(Fill)
+        .height(Fill)
+        .push(app_title_bar(&tokens, app.version()))
+        .push(app_tab_bar(app, &tokens, &geometry))
+        .push(app_body(app, &tokens, &geometry))
+        .push(app_status_bar(app, &tokens));
+
+    let root = container(content).width(Fill).height(Fill).style(boxed(
+        Some(theme.foreground),
+        Some(theme.canvas),
+        None,
+        0.0,
+    ));
+    let mut element: Element<'static, AppMessage> = root.into();
+
+    if app.dragging() {
+        let drag = drag_layer(app.width().max(MIN_WIDTH));
+        element = stack![element, drag].width(Fill).height(Fill).into();
+    }
+
+    if app.help_visible() {
+        element = app_help_overlay(element, app.keys(), &tokens);
+    } else if app.config_visible() {
+        element = app_config_overlay(element, app, &tokens);
+    } else if !app.toast().is_empty() {
+        element = app_toast_overlay(element, app.toast(), &tokens);
+    }
+
+    element
 }
 
 #[cfg(test)]
