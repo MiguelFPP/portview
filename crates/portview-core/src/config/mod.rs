@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use directories::BaseDirs;
 
+use crate::textsafe::sanitize;
 use file::{FileConfig, load_file};
 
 pub use file::{save_split, write_default};
@@ -300,6 +301,51 @@ pub fn default_config_path() -> Option<PathBuf> {
 /// Ruta de la configuración bajo `config_dir` (`config_dir/portview/config.json`).
 pub fn default_config_path_from(config_dir: &Path) -> PathBuf {
     config_dir.join("portview").join("config.json")
+}
+
+/// Serializa la configuración resuelta como JSON indentado para `--print-config`.
+pub fn print_config_json(cfg: &Config, resolved_theme: &str) -> Result<String, ConfigError> {
+    #[derive(serde::Serialize)]
+    struct PrintConfig {
+        config_path: String,
+        theme: String,
+        split_width: i64,
+        split_collapsed: bool,
+        keys: BTreeMap<String, Vec<String>>,
+    }
+
+    let config_path = cfg
+        .config_path
+        .as_ref()
+        .map(|path| sanitize(&path.to_string_lossy()))
+        .unwrap_or_default();
+    let keys = cfg
+        .keys
+        .as_ref()
+        .map(|overrides| {
+            overrides
+                .iter()
+                .map(|(action, keys)| {
+                    (
+                        sanitize(action),
+                        keys.iter().map(|key| sanitize(key)).collect(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let payload = PrintConfig {
+        config_path,
+        theme: sanitize(resolved_theme),
+        split_width: cfg.split_width.max(0),
+        split_collapsed: cfg.split_collapsed,
+        keys,
+    };
+
+    let mut out = serde_json::to_string_pretty(&payload)
+        .map_err(|err| ConfigError::Format(format!("imprimir la configuración: {err}")))?;
+    out.push('\n');
+    Ok(out)
 }
 
 fn is_blank_path(path: &Path) -> bool {
@@ -921,6 +967,15 @@ mod tests {
 
         let err = parse_args(&args, None, None).expect_err("invalid");
         assert!(matches!(err, ConfigError::Format(_)));
+    }
+
+    #[test]
+    fn print_config_json_serializes_defaults() {
+        let text = print_config_json(&Config::default(), "tokyonight-night").expect("json");
+        let want = "{\n  \"config_path\": \"\",\n  \"theme\": \"tokyonight-night\",\n  \"split_width\": 0,\n  \"split_collapsed\": false,\n  \"keys\": {}\n}\n";
+        assert_eq!(text, want);
+        assert!(text.ends_with('\n'));
+        assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok());
     }
 
     #[test]

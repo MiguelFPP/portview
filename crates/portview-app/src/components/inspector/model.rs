@@ -348,7 +348,9 @@ impl Model {
             };
             lines.push(format!(
                 "{INDENT}{glyph} {} {} {}",
-                sibling.protocol, sibling.local, sibling.state
+                sibling.protocol,
+                sanitize(&sibling.local.to_string()),
+                sibling.state
             ));
         }
         lines

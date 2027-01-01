@@ -3,8 +3,9 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use iced::font::Weight;
-use iced::widget::{Column, container, row, space, text};
+use iced::widget::{Column, button, container, row, space, text};
 use iced::{Alignment, Background, Border, Element, Fill, Font, Shadow};
+use portview_core::domain::Signal;
 
 use super::model::{
     COLUMN_SEPARATOR, FOOTER_ROWS, HEADER_ROWS, MIN_BODY, Model, PLACEHOLDER_TEXT, TITLE_TEXT,
@@ -214,11 +215,86 @@ fn panel_style(
     }
 }
 
+fn detail_button_style(
+    tokens: Tokens,
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style + 'static {
+    move |_, status| {
+        let t = tokens.theme;
+        let canvas = t.canvas;
+        let accent = tokens.readable(t.accent, canvas);
+        let foreground = tokens.readable(t.foreground, canvas);
+        let (bg, fg, border) = match status {
+            button::Status::Disabled => (
+                t.header,
+                tokens.readable(t.muted, t.header),
+                tokens.readable(t.muted, t.header),
+            ),
+            button::Status::Hovered | button::Status::Pressed => (
+                t.selection,
+                tokens.readable(t.foreground, t.selection),
+                accent,
+            ),
+            button::Status::Active => (canvas, foreground, accent),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: fg,
+            border: Border::default().color(border).width(1.0).rounded(6.0),
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+fn signal_button(
+    tokens: &Tokens,
+    signal: Signal,
+    label: &'static str,
+    enabled: bool,
+) -> Element<'static, crate::app::Message> {
+    let background = if enabled {
+        tokens.theme.canvas
+    } else {
+        tokens.theme.header
+    };
+    let fg = tokens.readable(tokens.theme.foreground, background);
+    let label = if enabled {
+        text_el(label.to_string(), fg, 13.0, true, false)
+    } else {
+        text_el(
+            label.to_string(),
+            tokens.readable(tokens.theme.muted, background),
+            13.0,
+            true,
+            false,
+        )
+    };
+    let button = button(label)
+        .padding([8, 12])
+        .style(detail_button_style(tokens.clone()));
+    let button = if enabled {
+        button.on_press(crate::app::Message::SignalRequest(signal))
+    } else {
+        button
+    };
+    button.into()
+}
+
 /// Panel dinámico del detalle.
 pub fn view(
     model: &Model,
     tokens: &Tokens,
     focused: bool,
+) -> Element<'static, crate::app::Message> {
+    view_with_actions(model, tokens, focused, model.ok())
+}
+
+/// Panel dinámico del detalle con botones de señal habilitados según la tabla.
+pub fn view_with_actions(
+    model: &Model,
+    tokens: &Tokens,
+    focused: bool,
+    signals_enabled: bool,
 ) -> Element<'static, crate::app::Message> {
     let t = tokens.theme;
     let canvas = t.canvas;
@@ -267,7 +343,7 @@ pub fn view(
     } else {
         String::new()
     };
-    let mut footer = row![
+    let mut hints = row![
         text_el(
             "↑↓ mover · pgup/pgdn página".to_string(),
             muted,
@@ -280,8 +356,20 @@ pub fn view(
     .width(Fill)
     .align_y(Alignment::Center);
     if !right.is_empty() {
-        footer = footer.push(text_el(right, muted, 12.0, false, true));
+        hints = hints.push(text_el(right, muted, 12.0, false, true));
     }
+    let actions = row![
+        text_el("señal:".to_string(), muted, 12.0, false, false),
+        signal_button(tokens, Signal::Kill, "SIGKILL", signals_enabled),
+        signal_button(tokens, Signal::Term, "SIGTERM", signals_enabled),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let footer = Column::new()
+        .width(Fill)
+        .spacing(6)
+        .push(actions)
+        .push(hints);
 
     let panel = Column::new()
         .width(Fill)

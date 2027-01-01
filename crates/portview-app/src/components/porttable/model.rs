@@ -470,6 +470,25 @@ pub fn notice_of(pid: i32, name: &str, signal: Signal) -> String {
     format!("{prefix}{} (pid {pid})", sanitize(name))
 }
 
+/// Nombre visible de la señal para el modal y los botones contextuales.
+pub fn signal_label(signal: Signal) -> &'static str {
+    match signal {
+        Signal::Kill => "SIGKILL",
+        Signal::Term => "SIGTERM",
+    }
+}
+
+/// Datos revalidados de la señal que el modal muestra al usuario.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignalPrompt {
+    pub socket_id: String,
+    pub target: ProcessRef,
+    pub pid: i32,
+    pub name: String,
+    pub signal: Signal,
+    pub socket_text: String,
+}
+
 /// Estado del campo de filtro editable.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterInput {
@@ -706,6 +725,10 @@ impl Model {
         self.writing
     }
 
+    pub fn has_selection(&self) -> bool {
+        self.has_selection
+    }
+
     pub fn captures_input(&self) -> bool {
         self.editing
     }
@@ -820,6 +843,13 @@ impl Model {
         self.action_err
             .as_ref()
             .map(|err| describe_error(err, self.action_err_timed_out))
+    }
+
+    /// Marca la señal como rechazada porque la identidad del proceso cambió.
+    pub fn report_process_changed(&mut self) {
+        self.notice.clear();
+        self.action_err = Some(MonitorError::Domain(Error::ProcessChanged));
+        self.action_err_timed_out = false;
     }
 
     /// Coloca la tabla en la ventana y recalcula la ventana visible.
