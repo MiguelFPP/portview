@@ -129,6 +129,7 @@ impl Model {
             }
             Ok(snapshot) => {
                 let id = self.selected_id();
+                let offset = self.offset;
                 self.err = None;
                 self.err_timed_out = false;
                 self.loaded = true;
@@ -141,7 +142,16 @@ impl Model {
                 if let Some(id) = id {
                     self.focus_by_id(&id);
                 }
-                self.sync();
+                // Mantiene la posición de scroll entre refrescos salvo que haya cambiado.
+                let rows = self.rows.len();
+                let last = rows.saturating_sub(1);
+                if self.cursor > last {
+                    self.cursor = last;
+                }
+                let max_offset = rows.saturating_sub(self.body_height());
+                self.offset = offset.min(max_offset);
+                self.mark_rows();
+                self.sync_selection();
             }
         }
     }

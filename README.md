@@ -75,7 +75,7 @@ atribución al proceso dueño y las señales verificadas.
 | Linux | `nix 0.32.0` solo bajo `cfg(target_os = "linux")` (features `fs`, `user`, `signal`, `process`) |
 | Otros | `serde`/`serde_json`/`directories`/`thiserror`/`unicode-general-category`; `tempfile` en tests |
 | Fuzz | Workspace separado `fuzz/` con `libfuzzer-sys 0.4.13`, 7 targets y 43 seeds iniciales |
-| CI | GitHub Actions (`ubuntu-latest`, Rust estable): `make fmt-check`, `lint`, `test`, `build` y `doc` |
+| CI | GitHub Actions (`ubuntu-latest`, Rust estable): `make fmt-check`, `make lint`, `cargo check --workspace --all-targets --locked`, `make test`, `make build`, `cargo build --workspace --release --locked`, smoke CLI, `cargo check` del stub en `x86_64-pc-windows-gnu` y `make doc` con `RUSTDOCFLAGS="-D warnings"` |
 
 No hay Docker/Compose ni FFI: la validación se ejecuta en el host con Cargo y el
 `Makefile`.
@@ -352,7 +352,11 @@ no forma parte del workspace raíz, de la app ni del CI.
   integración y la base de desarrollo.
 - El workflow `.github/workflows/ci.yml` corre en cada push y pull request a
   `main` y `develop`; su job `test` ejecuta `make fmt-check`, `make lint`,
-  `make test`, `make build` y `make doc`, y es el check requerido para mergear.
+  `cargo check --workspace --all-targets --locked`, `make test`, `make build`,
+  `cargo build --workspace --release --locked`, smoke CLI con
+  `XDG_CONFIG_HOME` temporal, `cargo check` del stub para
+  `x86_64-pc-windows-gnu` y `make doc` con `RUSTDOCFLAGS="-D warnings"`, y es
+  el check requerido para mergear.
 - Convención de ramas: `feat/...`, `fix/...`, `chore/...`, `release/vX.Y.Z`,
   `hotfix/...`. Las fases se integran en `develop` con PR `--no-ff`; al cerrar
   una fase se crea el tag correspondiente. `main` solo recibe PR desde
