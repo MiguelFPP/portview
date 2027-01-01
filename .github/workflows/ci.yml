@@ -33,11 +33,36 @@ jobs:
       - name: Lint
         run: make lint
 
+      - name: Check
+        run: cargo check --workspace --all-targets --locked
+
       - name: Test
         run: make test
 
       - name: Build
         run: make build
 
+      - name: Build release
+        run: cargo build --workspace --release --locked
+
+      - name: Smoke CLI
+        run: |
+          tmp="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$tmp"
+          ./target/debug/portview --init-config --config "$tmp/config.json" >/dev/null
+          test -s "$tmp/config.json"
+          test "$(./target/debug/portview --version)" = "portview 0.1.0"
+          ./target/debug/portview --help >/dev/null
+          test "$(./target/debug/portview --list-themes | grep -c '(default)')" -eq 1
+          ./target/debug/portview --list-keys | grep -q $'^accion\tscope\tteclas\ttipo$'
+          ./target/debug/portview --print-config --theme dracula | grep -F '"theme": "dracula"' >/dev/null
+
+      - name: Cross-platform stub
+        run: |
+          rustup target add --toolchain stable x86_64-pc-windows-gnu
+          cargo check -p portview-core --target x86_64-pc-windows-gnu --locked
+
       - name: Doc
+        env:
+          RUSTDOCFLAGS: "-D warnings"
         run: make doc

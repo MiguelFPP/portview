@@ -112,8 +112,11 @@ del sistema. Es la misma comprobación de acceso que usa `ptrace`.
 
 ## Pruebas y CI
 
-- El CI (job `test` en push y PR a `main` y `develop`) ejecuta `make fmt-check`,
-  `make lint`, `make test`, `make build` y `make doc`.
+- El CI (job `test` en push y PR a `main` y `develop`) ejecuta
+  `make fmt-check`, `make lint`, `cargo check --workspace --all-targets --locked`,
+  `make test`, `make build`, `cargo build --workspace --release --locked`, un
+  smoke CLI con `XDG_CONFIG_HOME` temporal, `cargo check` del stub no Linux para
+  `x86_64-pc-windows-gnu` y `make doc` con `RUSTDOCFLAGS="-D warnings"`.
 - Los tests de `/proc` construyen montajes falsos en directorios temporales y
   nunca leen el `/proc` del host; los de UI usan un monitor falso. Los tests de
   config y CLI inyectan la ruta y el entorno en lugar de mutar variables de
