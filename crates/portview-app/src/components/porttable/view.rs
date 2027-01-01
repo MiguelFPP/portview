@@ -2,8 +2,10 @@
 
 use iced::font::Weight;
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, container, mouse_area, row, space, text, text_input};
-use iced::{Alignment, Background, Border, Color, Element, Fill, Font, Shadow};
+use iced::widget::{
+    Column, container, mouse_area, responsive, row, space, stack, text, text_input,
+};
+use iced::{Alignment, Background, Border, Color, Element, Fill, Font, Length, Shadow};
 use portview_core::textsafe::sanitize;
 
 use super::model::{
@@ -195,6 +197,59 @@ fn scroll_direction(delta: iced::mouse::ScrollDelta) -> WheelDirection {
     }
 }
 
+/// Barra de scroll vertical de la tabla; solo aparece si hay filas fuera de vista.
+fn scrollbar(model: &Model, tokens: &Tokens) -> Option<Element<'static, crate::app::Message>> {
+    let total = model.rows().len();
+    let visible = model.body_height().min(total);
+    let max_offset = total.saturating_sub(visible);
+    if max_offset == 0 || visible == 0 {
+        return None;
+    }
+    let offset = model.offset().min(max_offset);
+    let track_color = tokens.theme.divider;
+    let thumb_color = tokens.readable(tokens.theme.accent, tokens.theme.canvas);
+    let width = 6.0_f32;
+
+    Some(
+        responsive(move |size: iced::Size| {
+            let height = size.height.max(1.0);
+            let thumb_height = (height * visible as f32 / total as f32).clamp(16.0, height);
+            let travel = (height - thumb_height).max(0.0);
+            let top = travel * offset as f32 / max_offset as f32;
+
+            let track = container(space())
+                .width(Length::Fixed(width))
+                .height(Length::Fixed(height))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(track_color)),
+                    border: Border::default().rounded(3.0),
+                    ..Default::default()
+                });
+            let thumb = container(space())
+                .width(Length::Fixed(width))
+                .height(Length::Fixed(thumb_height))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(thumb_color)),
+                    border: Border::default().rounded(3.0),
+                    ..Default::default()
+                });
+            let thumb_layer = Column::new()
+                .width(Length::Fixed(width))
+                .height(Length::Fixed(height))
+                .push(space().height(Length::Fixed(top)))
+                .push(thumb);
+
+            stack![track, thumb_layer]
+                .width(Length::Fixed(width))
+                .height(Length::Fixed(height))
+                .into()
+        })
+        .width(Length::Fixed(width))
+        .height(Fill)
+        .into(),
+    )
+}
+
 /// Panel dinámico de la tabla.
 pub fn view(
     model: &Model,
@@ -309,7 +364,17 @@ pub fn view(
             ));
             rows = rows.push(clickable);
         }
-        panel = panel.push(rows);
+        if let Some(bar) = scrollbar(model, tokens) {
+            let bar = container(bar).padding(iced::Padding {
+                top: 6.0,
+                right: 6.0,
+                bottom: 6.0,
+                left: 0.0,
+            });
+            panel = panel.push(row![rows, bar].width(Fill).height(Fill));
+        } else {
+            panel = panel.push(rows);
+        }
     }
 
     panel = panel.push(

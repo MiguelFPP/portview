@@ -994,12 +994,18 @@ impl Model {
     }
 
     pub fn meta_text(&self) -> String {
-        [
+        let mut parts = vec![
             scope_label(self.scope).to_string(),
             count_label(self.rows.len()),
             format!("orden: {}", self.order),
-        ]
-        .join(COLUMN_SEPARATOR)
+        ];
+        let body = self.body_height();
+        if self.rows.len() > body {
+            let first = self.offset + 1;
+            let last = (self.offset + body).min(self.rows.len());
+            parts.push(format!("{first}-{last}/{}", self.rows.len()));
+        }
+        parts.join(COLUMN_SEPARATOR)
     }
 
     /// Título visible de la tabla (`puertos` y meta).
@@ -1550,6 +1556,11 @@ mod tests {
         feed(&mut model, Message::Wheel(WheelDirection::Down));
         assert_eq!(model.offset(), 3);
         assert_eq!(model.cursor(), 0);
+        assert!(plain(&model).contains("4-10/30"));
+
+        feed_snapshot(&mut model, 0, Ok(many_sockets(30)));
+        assert_eq!(model.offset(), 3);
+        assert_eq!(model.cursor(), 0);
 
         feed(&mut model, Message::Wheel(WheelDirection::Up));
         assert_eq!(model.offset(), 0);
@@ -1561,6 +1572,7 @@ mod tests {
         let text = plain(&model);
         assert!(!text.contains("127.0.0.1:1000"));
         assert!(text.contains("127.0.0.1:1029"));
+        assert!(text.contains("24-30/30"));
     }
 
     #[test]
