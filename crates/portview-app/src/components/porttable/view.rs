@@ -1,6 +1,7 @@
 //! Vista de la tabla: líneas puras para paridad y panel Iced dinámico.
 
 use iced::font::Weight;
+use iced::widget::text::Wrapping;
 use iced::widget::{Column, container, mouse_area, row, space, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Fill, Font, Shadow};
 use portview_core::textsafe::sanitize;
@@ -138,7 +139,12 @@ fn text_el(
             ..font
         };
     }
-    text(content).size(size).font(font).color(color).into()
+    text(content)
+        .size(size)
+        .font(font)
+        .color(color)
+        .wrapping(Wrapping::None)
+        .into()
 }
 
 fn panel_style(

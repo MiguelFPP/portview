@@ -22,6 +22,9 @@ pub use keymap::KeyInput;
 
 pub const DEFAULT_WIDTH: usize = 80;
 pub const DEFAULT_HEIGHT: usize = 24;
+// Celda lógica aproximada de la GUI: ancho mono 13 px y alto de fila con padding.
+const LOGICAL_CELL_WIDTH: f32 = 8.5;
+const LOGICAL_CELL_HEIGHT: f32 = 29.0;
 pub const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 pub const SPINNER_PERIOD: Duration = Duration::from_millis(120);
 pub const TOAST_TTL: Duration = Duration::from_secs(3);
@@ -404,7 +407,8 @@ impl App {
             time::every(TICK_PERIOD).map(|_| Message::Tick),
             keyboard::listen()
                 .filter_map(|event| crate::app::keymap::key_input(&event).map(Message::Key)),
-            window::resize_events().map(|(_, size)| Message::WindowResized(size)),
+            window::resize_events()
+                .map(|(_, size)| Message::WindowResized(logical_window_size(size))),
         ];
         if self.table.loading() && self.spinning {
             subscriptions.push(time::every(SPINNER_PERIOD).map(|_| Message::SpinnerTick));
@@ -858,6 +862,13 @@ fn map_table_message(message: porttable::Message) -> Message {
     }
 }
 
+fn logical_window_size(size: Size) -> Size {
+    Size::new(
+        (size.width / LOGICAL_CELL_WIDTH).floor().max(0.0),
+        (size.height / LOGICAL_CELL_HEIGHT).floor().max(0.0),
+    )
+}
+
 fn clamp_usize(value: usize, low: usize, high: usize) -> usize {
     if high < low {
         return low;
@@ -976,6 +987,11 @@ mod tests {
         deps.keys = new_registry(Vec::new()).expect("empty registry");
         let app = App::new(deps);
         assert!(!app.keys().all().is_empty());
+
+        let default_px = logical_window_size(Size::new(1280.0, 800.0));
+        assert_eq!((default_px.width, default_px.height), (150.0, 27.0));
+        let min_px = logical_window_size(Size::new(800.0, 520.0));
+        assert_eq!((min_px.width, min_px.height), (94.0, 17.0));
     }
 
     #[test]
